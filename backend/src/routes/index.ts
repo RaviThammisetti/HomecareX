@@ -58,6 +58,7 @@ import walletRoutes from "../modules/wallet/wallet.routes";
 import customerNotificationsRoutes from "../modules/notifications/customer-notifications.routes";
 import { notificationsRoutes } from "../modules/notifications/notifications.routes";
 import customerDashboardRoutes from "../modules/customer-dashboard/customer-dashboard.routes";
+import { favoritesRoutes } from "../modules/favorites/favorites.routes";
 import {
   customerPreferencesRoutes,
   customerProfileRoutes,
@@ -223,6 +224,8 @@ rootRouter.use("/customer/notifications", customerNotificationsRoutes);
 
 // ---- Customer ----
 rootRouter.use("/customer/dashboard", customerDashboardRoutes);
+rootRouter.use("/customer/favorites", favoritesRoutes);
+rootRouter.use("/customer/favourites", favoritesRoutes);
 rootRouter.use("/customer/profile", customerProfileRoutes);
 rootRouter.use("/customer/preferences", customerPreferencesRoutes);
 rootRouter.use("/addresses", addressesRoutes);

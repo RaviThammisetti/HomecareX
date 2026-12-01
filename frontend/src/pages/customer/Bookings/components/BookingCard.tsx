@@ -16,6 +16,10 @@ import BookingThumb from "@/pages/customer/Dashboard/sections/BookingThumb";
 import { customerPath } from "@/routes/customerPath";
 import type { BookingTab } from "@/types/bookingList";
 import {
+  canCancelBooking,
+  canRescheduleBooking,
+} from "../../BookingDetails/bookingDetailModel";
+import {
   formatRating,
   formatSlot,
   formatWhen,
@@ -37,6 +41,8 @@ interface Props {
   index?: number;
   note?: string;
   footer?: ReactNode;
+  onCancel?: (booking: BookingListItem) => void;
+  onReschedule?: (booking: BookingListItem) => void;
 }
 
 export function canTrack(booking: BookingListItem, tab: BookingTab): boolean {
@@ -77,6 +83,8 @@ export function BookingCard({
   index = 0,
   note,
   footer,
+  onCancel,
+  onReschedule,
 }: Props) {
   const id = getBookingId(booking);
   const name = getServiceName(booking);
@@ -90,6 +98,10 @@ export function BookingCard({
   const headingId = `booking-${id}-title`;
   const showTrack = canTrack(booking, tab);
   const showRebook = !showTrack && (tab === "completed" || tab === "cancelled");
+  const canCancel = canCancelBooking(booking.status);
+  const canReschedule =
+    canRescheduleBooking(booking.status) &&
+    Boolean(booking.serviceId && booking.date && booking.slot);
 
   return (
     <li className="flex w-full">
@@ -179,37 +191,63 @@ export function BookingCard({
 
             {note && <p className="text-[11px] text-slate-500">{note}</p>}
 
-            {/* In-Card Navigation Buttons */}
-            <div className="flex items-center gap-2.5">
+            {/* Navigation & Action Buttons: Unified 2x2 Grid with Perfect Alignment */}
+            <div className="grid grid-cols-2 gap-2">
               <Link
                 to={detailsHref}
                 className={clsx(
                   BTN_OUTLINE,
-                  "inline-flex h-10 flex-1 items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-[#4338ca] shadow-sm transition hover:bg-slate-50 md:h-9 md:rounded-lg md:text-slate-700",
+                  "inline-flex h-10 md:h-9 items-center justify-center gap-1.5 rounded-xl md:rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold text-[#4338ca] shadow-xs transition hover:bg-slate-50 hover:border-slate-300 md:text-slate-700 md:hover:text-slate-900",
                 )}
               >
                 <Eye className="h-4 w-4 stroke-[2] md:hidden" aria-hidden="true" />
                 View Details
               </Link>
 
-              {showTrack && (
+              {showTrack ? (
                 <Link
                   to={trackHref}
-                  className="inline-flex h-10 flex-1 items-center justify-center gap-1.5 rounded-xl bg-[#eeebf9] text-xs font-semibold text-[#4338ca] transition hover:bg-[#e4dff7] md:h-9 md:rounded-lg md:text-[#5247d2]"
+                  className="inline-flex h-10 md:h-9 items-center justify-center gap-1.5 rounded-xl md:rounded-lg bg-[#eeebf9] px-3 text-xs font-semibold text-[#4338ca] transition hover:bg-[#e4dff7] md:text-[#5247d2]"
                 >
                   <MapPin className="h-4 w-4 stroke-[2] md:hidden" aria-hidden="true" />
                   Track
                 </Link>
-              )}
-
-              {showRebook && (
+              ) : showRebook ? (
                 <Link
                   to={customerPath("/services")}
-                  className="inline-flex h-10 flex-1 items-center justify-center rounded-xl bg-[#eeebf9] text-xs font-semibold text-[#4338ca] transition hover:bg-[#e4dff7] md:h-9 md:rounded-lg md:text-[#5247d2]"
+                  className="inline-flex h-10 md:h-9 items-center justify-center rounded-xl md:rounded-lg bg-[#eeebf9] px-3 text-xs font-semibold text-[#4338ca] transition hover:bg-[#e4dff7] md:text-[#5247d2]"
                 >
                   {tab === "completed" ? "Book again" : "Rebook"}
                 </Link>
+              ) : (
+                <div className="hidden md:block" />
               )}
+
+              {canCancel ? (
+                <button
+                  type="button"
+                  onClick={() => onCancel?.(booking)}
+                  className={clsx(
+                    "hidden md:inline-flex h-9 items-center justify-center rounded-lg border border-red-500 bg-white px-3 text-xs font-semibold text-red-600 shadow-xs transition hover:bg-red-50 hover:border-red-600 active:scale-[0.99]",
+                    FOCUS_RING,
+                  )}
+                >
+                  Cancel
+                </button>
+              ) : null}
+
+              {canReschedule ? (
+                <button
+                  type="button"
+                  onClick={() => onReschedule?.(booking)}
+                  className={clsx(
+                    "hidden md:inline-flex h-9 items-center justify-center rounded-lg bg-[#4338ca] px-3 text-xs font-semibold text-white shadow-xs transition hover:bg-[#3730a3] active:scale-[0.99]",
+                    FOCUS_RING,
+                  )}
+                >
+                  Reschedule
+                </button>
+              ) : null}
             </div>
           </div>
 

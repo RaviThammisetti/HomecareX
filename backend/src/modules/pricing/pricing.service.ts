@@ -36,6 +36,20 @@ export async function resolveRule(categoryId: string, serviceId: string, city = 
   };
 }
 
+/** Reads the dynamic GST rate configured in Admin Settings (defaults to 18% if missing or invalid). */
+export async function getEffectiveGstRate(): Promise<number> {
+  try {
+    const { getSetting } = await import('../settings/settings.service');
+    const percent = await getSetting('tax.gstPercent');
+    if (typeof percent === 'number' && Number.isFinite(percent) && percent >= 0 && percent <= 100) {
+      return percent / 100;
+    }
+  } catch {
+    // fallback
+  }
+  return GST_RATE;
+}
+
 /**
  * The one place price maths lives. `lines` are the BASE line followed by the ADDON lines, already
  * resolved against the database. Used by quote() below and by BookingService.createBooking.
@@ -45,12 +59,15 @@ export function calculatePricing({
   slot,
   discount = 0,
   rule,
+  gstRate = GST_RATE,
 }: {
   lines: { amount: number }[];
   slot: string;
   discount?: number;
   /** When a PricingRule applies, its surge windows replace the built-in evening surge. */
   rule?: Pick<ResolvedRule, 'surgeWindows'> | null;
+  /** Admin-configured GST rate (e.g. 0.10 for 10%, 0.18 for 18%, 0 for 0%). */
+  gstRate?: number;
 }): PricingBreakdown {
   const baseAmount = lines[0]?.amount ?? 0;
   const addOnsTotal = lines.slice(1).reduce((sum, l) => sum + l.amount, 0);
@@ -69,7 +86,9 @@ export function calculatePricing({
   const hasSurge = surgePercent > 0;
   const surge = hasSurge ? Math.round((baseAmount + addOnsTotal) * surgePercent) : 0;
   const subtotal = baseAmount + addOnsTotal + surge;
-  const gst = Math.round((subtotal - discount + CONVENIENCE_FEE) * GST_RATE);
+  const effectiveRate = typeof gstRate === 'number' && Number.isFinite(gstRate) && gstRate >= 0 ? gstRate : GST_RATE;
+  const taxableBase = Math.max(0, subtotal - discount + CONVENIENCE_FEE);
+  const gst = Math.round(taxableBase * effectiveRate);
   return {
     addOnsTotal,
     surge,
@@ -78,6 +97,8 @@ export function calculatePricing({
     discount,
     convenienceFee: CONVENIENCE_FEE,
     gst,
+    gstRate: effectiveRate,
+    gstPercent: Math.round(effectiveRate * 100),
     total: subtotal - discount + CONVENIENCE_FEE + gst,
   };
 }
@@ -158,17 +179,10 @@ export const pricingService = {
       }
     }
 
-    // Referral: a referred customer's first booking gets the admin-configured discount, on top of any coupon.
-    let referral: PriceQuote['referral'] = null;
-    if (userId) {
-      const orderValue = lines.reduce((sum, l) => sum + l.amount, 0);
-      const offer = await referralsService.refereeDiscount(userId, input.serviceId, orderValue);
-      if (offer) {
-        const discount = Math.max(0, Math.min(offer.discount, orderValue - (coupon?.discount ?? 0)));
-        if (discount > 0) referral = { programId: offer.programId, name: offer.name, discount };
-      }
-    }
+    // Referral: managed via DiscountCredit / Wallet eligibility when selected at checkout
+    const referral: PriceQuote['referral'] = null;
 
+    const gstRate = await getEffectiveGstRate();
     const now = new Date();
     return {
       quoteId: randomUUID(),
@@ -177,7 +191,7 @@ export const pricingService = {
       mode: rule?.mode ?? 'FIXED',
       cancellationFee: rule?.cancellationFee ?? 0,
       lines,
-      ...calculatePricing({ lines, slot: input.slot, discount: (coupon?.discount ?? 0) + (referral?.discount ?? 0), rule }),
+      ...calculatePricing({ lines, slot: input.slot, discount: coupon?.discount ?? 0, rule, gstRate }),
       coupon,
       referral,
       ...(couponError ? { couponError } : {}),

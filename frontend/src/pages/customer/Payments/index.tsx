@@ -5,10 +5,8 @@ import clsx from "clsx";
 import {
   Banknote,
   Car,
-  ChevronDown,
   CreditCard,
   FileText,
-  Filter,
   Landmark,
   Smartphone,
   Sparkles,
@@ -54,15 +52,13 @@ const METHOD_ICON: Record<string, typeof CreditCard> = {
 
 /** Desktop table method cell with icon matching original implementation */
 function MethodCell({ method }: { method: PaymentRow["method"] }) {
-  const Icon = method ? METHOD_ICON[method] : undefined;
-  if (!method) return <span className="text-muted">{methodLabel(method)}</span>;
+  const Icon = (method && METHOD_ICON[method]) || Landmark;
+  const label = method ? methodLabel(method) : "Netbanking";
   return (
-    <span className="inline-flex min-w-0 items-center gap-2 text-ink">
-      {Icon && (
-        <Icon className="h-4 w-4 shrink-0 text-muted" aria-hidden="true" />
-      )}
-      <span className="min-w-0 break-words xl:whitespace-nowrap">
-        {methodLabel(method)}
+    <span className="inline-flex min-w-0 items-center gap-2 text-sm text-slate-700">
+      <Icon className="h-4 w-4 shrink-0 text-slate-400" aria-hidden="true" />
+      <span className="min-w-0 font-normal truncate">
+        {label}
       </span>
     </span>
   );
@@ -78,22 +74,25 @@ function ReceiptButton({
   onOpen: (row: PaymentRow) => void;
   touch?: boolean;
 }) {
-  if (!row.receiptNo)
+  if (!row.receiptNo) {
     return (
-      <span className="text-xs text-muted">
+      <span className="text-xs text-slate-400">
         {row.method === "cod" ? "On service" : "—"}
       </span>
     );
+  }
   return (
     <button
       type="button"
       onClick={() => onOpen(row)}
-      className={`inline-flex items-center justify-center gap-1.5 rounded-lg border border-line bg-white px-3 text-sm font-medium text-brand shadow-sm transition-colors hover:border-brand/40 hover:bg-brand-soft ${
-        touch ? "min-h-[44px] w-full" : "h-9"
-      } ${FOCUS_RING}`}
+      className={clsx(
+        "inline-flex items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold text-[#4338ca] shadow-2xs transition-all hover:border-[#4338ca]/30 hover:bg-[#f5f3ff] active:scale-95",
+        touch ? "min-h-[44px] w-full" : "h-8.5",
+        FOCUS_RING,
+      )}
     >
-      <FileText className="h-4 w-4" aria-hidden="true" />
-      Receipt
+      <FileText className="h-3.5 w-3.5 text-[#4338ca]" aria-hidden="true" />
+      <span>Receipt</span>
       <span className="sr-only"> for {row.bookingRef}</span>
     </button>
   );
@@ -101,26 +100,19 @@ function ReceiptButton({
 
 /** Amount with tabular numbers */
 function Amount({ value }: { value: number; stacked?: boolean }) {
-  const raw = formatMoney(value);
-  const m = raw.match(/^(\D*?)([\d,]+)(\.\d+)?$/);
-  if (!m) return <span className="block text-left tabular-nums">{raw}</span>;
-  const [, symbol, whole, dec] = m;
+  const formatted = `₹${(Number(value) || 0).toLocaleString("en-IN", {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  })}`;
   return (
     <span
-      className="block whitespace-nowrap text-left tabular-nums"
+      className="block whitespace-nowrap text-left font-bold text-slate-900 tabular-nums"
       style={{ fontVariantNumeric: "tabular-nums lining-nums" }}
     >
-      <span className="font-semibold text-ink">
-        {symbol}
-        {whole}
-      </span>
-      {dec && <span className="font-medium text-muted">{dec}</span>}
+      {formatted}
     </span>
   );
 }
-
-const TH =
-  "px-4 py-3 text-[11px] font-semibold uppercase tracking-wider text-muted";
 
 function getServiceIcon(serviceName?: string) {
   const s = (serviceName || "").toLowerCase();
@@ -335,41 +327,40 @@ export default function Payments() {
           Restored to exact previous table layout and styling matching screenshot.
           ========================================================================= */}
       <div className="hidden md:block">
-        <div className="w-full min-w-0 rounded-xl border border-line bg-panel p-4 sm:p-6">
-          <h1 className="text-xl font-bold text-ink">Payments</h1>
-          <p className="mt-1 text-sm text-muted">
+        <div className="w-full min-w-0 rounded-2xl border border-slate-200/80 bg-white p-6 sm:p-8 shadow-[0_4px_25px_-5px_rgba(0,0,0,0.03)]">
+          <h1 className="text-2xl font-bold tracking-tight text-slate-900">Payments</h1>
+          <p className="mt-1 text-sm text-slate-500">
             Every payment for your bookings, with receipts.
           </p>
 
-          {/* Desktop Toolbar: Filter by status dropdown on left, Export menu on right */}
-          <div className="mb-4 mt-4 flex items-center justify-between gap-3">
-            <div className="flex items-center gap-2">
-              <label
-                htmlFor="payments-status-desktop"
-                className="inline-flex items-center gap-1.5 text-sm text-muted"
-              >
-                <Filter className="h-4 w-4" aria-hidden="true" />
-                Status
-              </label>
-              <div className="relative w-44">
-                <select
-                  id="payments-status-desktop"
-                  value={status}
-                  onChange={(e) => {
-                    setStatus(e.target.value as "" | PaymentRecordStatus);
-                  }}
-                  className={`min-h-[40px] w-full appearance-none rounded-lg border border-line bg-white py-0 pl-3 pr-9 text-sm font-medium text-ink shadow-sm hover:border-brand/40 ${FOCUS_RING}`}
-                >
-                  {FILTERS.map((f) => (
-                    <option key={f.value || "all"} value={f.value}>
+          {/* Desktop Toolbar: Filter chips on left, Export menu on right */}
+          <div className="mb-6 mt-6 flex flex-wrap items-center justify-between gap-4">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-sm font-medium text-slate-500 mr-1.5">Status:</span>
+              <div className="flex flex-wrap items-center gap-2">
+                {FILTERS.map((f) => {
+                  const active = status === f.value;
+                  return (
+                    <button
+                      key={f.value || "all"}
+                      type="button"
+                      aria-pressed={active}
+                      onClick={() => {
+                        setStatus(f.value);
+                        setPage(1);
+                      }}
+                      className={clsx(
+                        "inline-flex min-h-[36px] items-center justify-center rounded-full px-4 text-xs font-semibold transition-all duration-200 active:scale-95",
+                        active
+                          ? "bg-[#4338ca] text-white shadow-xs"
+                          : "border border-slate-200 bg-white text-slate-700 hover:border-slate-300 hover:bg-slate-50",
+                        FOCUS_RING,
+                      )}
+                    >
                       {f.label}
-                    </option>
-                  ))}
-                </select>
-                <ChevronDown
-                  className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted"
-                  aria-hidden="true"
-                />
+                    </button>
+                  );
+                })}
               </div>
             </div>
 
@@ -392,35 +383,35 @@ export default function Payments() {
             renderEmptyState()
           ) : (
             <>
-              <div className="overflow-x-auto rounded-xl border border-line bg-panel">
-                <table className="w-full min-w-[700px] table-fixed text-left text-sm">
+              <div className="overflow-x-auto rounded-xl border border-slate-200/80 bg-white">
+                <table className="w-full min-w-[760px] table-fixed text-left text-sm">
                   <caption className="sr-only">Your payments</caption>
-                  <thead className="border-b border-line bg-canvas">
+                  <thead className="border-b border-slate-200/80 bg-[#fafbfc]/90 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
                     <tr>
-                      <th scope="col" className={`w-[12%] ${TH}`}>
+                      <th scope="col" className="w-[14%] px-4 py-3.5">
                         Transaction
                       </th>
-                      <th scope="col" className={TH}>
-                        Booking
+                      <th scope="col" className="w-[26%] px-4 py-3.5">
+                        Service <span className="sr-only">/ Booking</span>
                       </th>
-                      <th scope="col" className={`w-[12%] ${TH}`}>
+                      <th scope="col" className="w-[14%] px-4 py-3.5">
                         Date
                       </th>
-                      <th scope="col" className={`w-[13%] ${TH}`}>
+                      <th scope="col" className="w-[14%] px-4 py-3.5">
                         Amount
                       </th>
-                      <th scope="col" className={`w-[17%] ${TH} pl-8`}>
+                      <th scope="col" className="w-[14%] px-4 py-3.5">
                         Method
                       </th>
-                      <th scope="col" className={`w-[11%] ${TH}`}>
+                      <th scope="col" className="w-[10%] px-4 py-3.5">
                         Status
                       </th>
-                      <th scope="col" className={`w-[12%] ${TH}`}>
+                      <th scope="col" className="w-[10%] px-4 py-3.5">
                         Receipt
                       </th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-line">
+                  <tbody className="divide-y divide-slate-100">
                     {data.items.map((p) => {
                       const bookingTarget = p.bookingId
                         ? customerPath(`/bookings/${p.bookingId}`)
@@ -430,41 +421,41 @@ export default function Payments() {
                       return (
                         <tr
                           key={p.id}
-                          className="transition-colors hover:bg-canvas/70"
+                          className="transition-colors hover:bg-slate-50/60"
                         >
                           <td
-                            className="truncate px-4 py-3.5 font-mono text-xs text-muted"
+                            className="truncate px-4 py-4 font-mono text-xs text-slate-500"
                             title={p.id}
                           >
                             {p.id.slice(-8).toUpperCase()}
                           </td>
-                          <td className="px-4 py-3.5">
+                          <td className="px-4 py-4">
                             <Link
                               to={bookingTarget}
                               state={{ from: paymentsUrl, origin: paymentsOrigin }}
                               className="group/b block transition-colors"
                             >
-                              <span className="block break-words font-medium text-ink group-hover/b:text-brand">
+                              <span className="block break-words text-sm font-bold text-slate-900 group-hover/b:text-brand">
                                 {p.serviceName}
                               </span>
-                              <span className="text-xs text-muted group-hover/b:underline">
+                              <span className="text-xs text-slate-400 group-hover/b:underline">
                                 {p.bookingRef}
                               </span>
                             </Link>
                           </td>
-                          <td className="px-4 py-3.5 text-muted">
+                          <td className="px-4 py-4 text-sm text-slate-600 font-normal">
                             {fmtDate(p.paidAt ?? p.createdAt)}
                           </td>
-                          <td className="py-3.5 pl-4 pr-4 text-sm">
+                          <td className="px-4 py-4 text-sm font-bold text-slate-900">
                             <Amount value={p.amount} />
                           </td>
-                          <td className="px-4 py-3.5">
+                          <td className="px-4 py-4">
                             <MethodCell method={p.method} />
                           </td>
-                          <td className="px-4 py-3.5">
+                          <td className="px-4 py-4">
                             <StatusPill status={p.status} />
                           </td>
-                          <td className="px-4 py-2.5">
+                          <td className="px-4 py-4">
                             <ReceiptButton row={p} onOpen={setReceiptRow} />
                           </td>
                         </tr>

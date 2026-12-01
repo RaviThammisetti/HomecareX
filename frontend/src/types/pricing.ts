@@ -54,6 +54,8 @@ export interface PriceQuote {
   discount: number;
   convenienceFee: number;
   gst: number;
+  gstRate?: number;
+  gstPercent?: number;
   /** What the customer pays. */
   total: number;
   /** Present only when the server accepted the coupon in the request. */

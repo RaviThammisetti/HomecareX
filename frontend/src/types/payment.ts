@@ -29,20 +29,56 @@ export interface PaymentsPage {
   total: number;
 }
 
-export type LedgerType = "credit" | "debit" | "refund_credit" | "referral_reward";
+export type LedgerType = "credit" | "debit" | "refund_credit" | "referral_reward" | "reward";
 
 export interface LedgerEntry {
   id: string;
-  type: LedgerType;
+  type: string;
   amount: number;
   balanceAfter: number;
   description: string;
   bookingId: string | null;
+  referenceId?: string;
   createdAt: string;
+}
+
+export interface DiscountCredit {
+  id: string;
+  programId: string;
+  offerName: string;
+  code: string;
+  discountType: "PERCENT" | "FLAT";
+  amount: number;
+  maxDiscount?: number | null;
+  minOrder: number;
+  scope: "ALL" | "CATEGORY" | "SERVICE";
+  appliesToText: string;
+  validUntil: string | null;
+  status: "Available" | "Used" | "Expired" | "Cancelled";
+  createdAt?: string | null;
+}
+
+export interface EvaluatedDiscountCredit extends DiscountCredit {
+  eligible: boolean;
+  reason?: string;
+}
+
+export interface WalletEligibilityData {
+  walletBalance?: number;
+  depositBalance?: number;
+  bonusBalance: number;
+  discountCredits: EvaluatedDiscountCredit[];
+  totalOfferDiscount: number;
+  usableBonus: number;
+  usableNow: number;
+  gstRate?: number;
+  gstPercent?: number;
 }
 
 export interface WalletData {
   balance: number;
+  bonusBalance?: number;
+  discountCredits?: DiscountCredit[];
   currency: string;
   ledger: { items: LedgerEntry[]; page: number; limit: number; total: number };
 }

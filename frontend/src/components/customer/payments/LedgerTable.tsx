@@ -52,6 +52,18 @@ const TYPE_CONFIG: Record<
     pillClass: "bg-purple-50 text-purple-700 border-purple-200",
     isCredit: true,
   },
+  REWARD: {
+    label: "Reward",
+    icon: Gift,
+    pillClass: "bg-purple-50 text-purple-700 border-purple-200",
+    isCredit: true,
+  },
+  reward: {
+    label: "Reward",
+    icon: Gift,
+    pillClass: "bg-purple-50 text-purple-700 border-purple-200",
+    isCredit: true,
+  },
   DEBIT: {
     label: "Spent",
     icon: ArrowUpRight,
@@ -87,6 +99,28 @@ const fmtDate = (iso: string): string =>
     minute: "2-digit",
   });
 
+function resolveTypeConfig(type: string) {
+  const exact = TYPE_CONFIG[type];
+  if (exact) return exact;
+  const lower = (type || "").toLowerCase();
+  const byLower = TYPE_CONFIG[lower];
+  if (byLower) return byLower;
+
+  const isReward = lower.includes("reward");
+  const isCredit = isReward || lower.includes("credit") || lower.includes("refund");
+
+  return {
+    label: isReward ? "Reward" : isCredit ? "Added" : type,
+    icon: isReward ? Gift : isCredit ? ArrowDownLeft : ArrowUpRight,
+    pillClass: isReward
+      ? "bg-purple-50 text-purple-700 border-purple-200"
+      : isCredit
+        ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+        : "bg-stone-100 text-stone-700 border-stone-200",
+    isCredit,
+  };
+}
+
 export function LedgerTable({
   entries,
   items,
@@ -120,12 +154,7 @@ export function LedgerTable({
           </thead>
           <tbody className="divide-y divide-line">
             {rows.map((row) => {
-              const cfg = TYPE_CONFIG[row.type] || {
-                label: row.type,
-                icon: ArrowDownLeft,
-                pillClass: "bg-stone-100 text-stone-700 border-stone-200",
-                isCredit: false,
-              };
+              const cfg = resolveTypeConfig(row.type);
               const Icon = cfg.icon;
               const isFailed = row.type.toLowerCase() === "failed";
 
@@ -172,12 +201,7 @@ export function LedgerTable({
       {/* Mobile Card View */}
       <ul className="space-y-3 md:hidden">
         {rows.map((row) => {
-          const cfg = TYPE_CONFIG[row.type] || {
-            label: row.type,
-            icon: ArrowDownLeft,
-            pillClass: "bg-stone-100 text-stone-700 border-stone-200",
-            isCredit: false,
-          };
+          const cfg = resolveTypeConfig(row.type);
           const Icon = cfg.icon;
           const isFailed = row.type.toLowerCase() === "failed";
 

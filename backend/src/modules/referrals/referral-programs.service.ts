@@ -150,6 +150,18 @@ export const referralProgramsService = {
 
   async create(input: unknown): Promise<ReferralProgramDto> {
     const data = normalizeScope(parse(createSchema, input));
+    const escaped = data.name.trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const existing = await ReferralProgramModel.findOne({
+      name: { $regex: new RegExp(`^${escaped}$`, "i") },
+      audience: data.audience,
+    });
+    if (existing) {
+      throw new HttpError(
+        400,
+        `A referral program named "${data.name}" already exists for ${data.audience.toLowerCase()}s.`,
+        "DUPLICATE_PROGRAM",
+      );
+    }
     const row = await ReferralProgramModel.create(data);
     return toDto(row.toObject() as unknown as ProgramLike);
   },
@@ -180,6 +192,21 @@ export const referralProgramsService = {
         ...patch,
       }),
     );
+    if (merged.name && merged.name.toLowerCase() !== current.name.toLowerCase()) {
+      const escaped = merged.name.trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      const duplicate = await ReferralProgramModel.findOne({
+        _id: { $ne: new Types.ObjectId(id) },
+        name: { $regex: new RegExp(`^${escaped}$`, "i") },
+        audience: merged.audience,
+      });
+      if (duplicate) {
+        throw new HttpError(
+          400,
+          `A referral program named "${merged.name}" already exists for ${merged.audience.toLowerCase()}s.`,
+          "DUPLICATE_PROGRAM",
+        );
+      }
+    }
     const row = await ReferralProgramModel.findByIdAndUpdate(id, { $set: merged }, { new: true, runValidators: true });
     if (!row) throw notFound();
     return toDto(row.toObject() as unknown as ProgramLike);

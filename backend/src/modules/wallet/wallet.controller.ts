@@ -15,6 +15,20 @@ export const getWallet = async (req: Request, res: Response): Promise<void> => {
   res.json({ success: true, data });
 };
 
+export const getWalletEligibility = async (
+  req: Request,
+  res: Response,
+): Promise<void> => {
+  const { id } = getAuthUser(req);
+  const { serviceId, subtotal } = req.query;
+  const data = await walletService.getBookingEligibility(
+    id,
+    serviceId ? String(serviceId) : undefined,
+    subtotal !== undefined ? Number(subtotal) : undefined,
+  );
+  res.json({ success: true, data });
+};
+
 export const createTopupOrder = async (
   req: Request,
   res: Response,

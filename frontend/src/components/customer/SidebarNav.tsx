@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { matchPath, NavLink, useLocation } from "react-router-dom";
 import { ChevronDown } from "lucide-react";
 import clsx from "clsx";
+import { useFavorites } from "@/hooks/useFavorites";
 import { SIDEBAR_GROUPS, type CustomerNavGroup } from "./customerNav";
 import { FOCUS_RING } from "./focusRing";
 
@@ -26,6 +27,7 @@ function activeGroupHeading(groups: CustomerNavGroup[], pathname: string): strin
  */
 export default function SidebarNav({ idPrefix, onNavigate }: SidebarNavProps) {
   const { pathname } = useLocation();
+  const { count: favoritesCount } = useFavorites();
   const [openGroups, setOpenGroups] = useState<Set<string>>(() => new Set([activeGroupHeading(SIDEBAR_GROUPS, pathname)]));
 
   // Navigating (even via a link elsewhere on the page) opens the group of the new page.
@@ -96,7 +98,12 @@ export default function SidebarNav({ idPrefix, onNavigate }: SidebarNavProps) {
                       }
                     >
                       <Icon className="h-5 w-5 shrink-0" aria-hidden="true" />
-                      {label}
+                      <span className="flex-1 text-left">{label}</span>
+                      {label === "Favourites" && favoritesCount > 0 && (
+                        <span className="ml-auto flex h-5 min-w-[20px] items-center justify-center rounded-full bg-brand px-1.5 text-[11px] font-semibold text-white shadow-xs">
+                          {favoritesCount}
+                        </span>
+                      )}
                     </NavLink>
                   </li>
                 ))}

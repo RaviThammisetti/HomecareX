@@ -33,6 +33,8 @@ export interface PricingBreakdown {
   discount: number;
   convenienceFee: number;
   gst: number;
+  gstRate?: number;
+  gstPercent?: number;
   total: number;
 }
 

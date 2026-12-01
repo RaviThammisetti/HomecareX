@@ -1,9 +1,10 @@
 import { Link } from "react-router-dom";
-import { ArrowUpRight, Clock3, Star } from "lucide-react";
+import { Clock3, Heart, Star } from "lucide-react";
 import clsx from "clsx";
 import { customerPath } from "@/routes/customerPath";
 import { Icon3D, formatPrice, serviceVisual } from "@/pages/customer/Shared/visuals";
 import type { CatalogService } from "@/types/catalog";
+import { useFavorites } from "@/hooks/useFavorites";
 import { FOCUS_RING } from "../focusRing";
 import { formatDuration } from "./format";
 
@@ -19,17 +20,34 @@ const AVAILABILITY_LABEL: Record<CatalogService["availability"], string | null> 
   scheduled: null,
 };
 
-export function ServiceCard({ service: s, index }: { service: CatalogService; index: number }) {
+export interface ServiceCardProps {
+  service: CatalogService;
+  index: number;
+  onRemove?: (serviceId: string) => void;
+}
+
+export function ServiceCard({ service: s, index, onRemove }: ServiceCardProps) {
   const v = serviceVisual(s.slug, s.category.slug, s.image);
   const badge = badgeFor(s);
   const when = AVAILABILITY_LABEL[s.availability];
+  const { isFavorite, toggleFavorite } = useFavorites();
+  const isFav = isFavorite(s.id) || isFavorite(s.slug);
+
+  const handleToggleFav = async (e: React.MouseEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    await toggleFavorite(s.id || s.slug);
+    if (onRemove) {
+      onRemove(s.id || s.slug);
+    }
+  };
 
   return (
     <Link
       to={customerPath(`/services/${s.slug}`)}
       style={{ animationDelay: `${Math.min(index * 55, 330)}ms` }}
       className={clsx(
-        "service-card-enter group flex h-full flex-col overflow-hidden rounded-[18px] sm:rounded-[20px] border border-line/80 bg-panel p-2 transition-all duration-300",
+        "service-card-enter group flex h-full flex-col overflow-hidden rounded-[18px] border border-line/80 bg-panel p-2 transition-all duration-300 sm:rounded-[20px]",
         "hover:-translate-y-1 hover:border-brand/25 hover:shadow-[0_20px_35px_-22px_rgba(67,56,202,.5)] motion-safe:active:scale-[.99]",
         FOCUS_RING,
       )}
@@ -59,11 +77,32 @@ export function ServiceCard({ service: s, index }: { service: CatalogService; in
           )}
           aria-hidden="true"
         />
+
         {badge && (
           <span className="absolute left-2.5 top-2.5 z-10 rounded-full border border-white/80 bg-white/90 px-2 py-0.5 text-[9.5px] font-bold text-[#B45309] shadow-xs backdrop-blur">
             {badge}
           </span>
         )}
+
+        {/* Favorite Heart Button */}
+        <button
+          type="button"
+          onClick={handleToggleFav}
+          aria-label={isFav ? `Remove ${s.name} from favourites` : `Add ${s.name} to favourites`}
+          className={clsx(
+            "absolute right-2.5 top-2.5 z-20 flex h-7 w-7 items-center justify-center rounded-full bg-white/90 text-ink shadow-xs backdrop-blur transition-all duration-200 hover:scale-110 active:scale-95 sm:h-8 sm:w-8",
+            FOCUS_RING,
+          )}
+        >
+          <Heart
+            className={clsx(
+              "h-3.5 w-3.5 transition-colors sm:h-4 sm:w-4",
+              isFav ? "fill-brand text-brand" : "text-[#64748B] hover:text-ink"
+            )}
+            aria-hidden="true"
+          />
+        </button>
+
         {!v.image && (
           <Icon3D
             asset={v.asset}
@@ -72,21 +111,19 @@ export function ServiceCard({ service: s, index }: { service: CatalogService; in
             className="relative z-[1] h-20 w-20 transition-transform duration-500 group-hover:scale-110 group-hover:rotate-[-4deg]"
           />
         )}
+
         {when && (
           <span className="absolute bottom-2.5 left-2.5 z-10 inline-flex items-center gap-1 rounded-full bg-[#166534]/90 px-2 py-0.5 text-[10px] font-medium text-white shadow-xs backdrop-blur">
             <span className="h-1.5 w-1.5 rounded-full bg-[#86EFAC]" aria-hidden="true" />
             {when}
           </span>
         )}
-        <span className="absolute bottom-2.5 right-2.5 flex h-7 w-7 items-center justify-center rounded-full bg-white/90 text-brand shadow-xs backdrop-blur transition-transform duration-300 group-hover:translate-x-0.5 group-hover:-translate-y-0.5">
-          <ArrowUpRight className="h-3.5 w-3.5" aria-hidden="true" />
-        </span>
       </div>
 
-      {/* 2. Content Section - Refined Compact Spacing */}
+      {/* 2. Content Section - Refined Spacing & Full Name Wrapping */}
       <div className="flex min-w-0 flex-1 flex-col px-1 pb-1 pt-2">
-        {/* Title: 2-line height ensures uniform alignment */}
-        <h2 className="line-clamp-2 min-h-[2.25rem] text-[13.5px] sm:text-[14px] font-bold leading-snug text-ink">
+        {/* Title: Wraps naturally onto 2 lines, no truncation or ellipses */}
+        <h2 className="min-h-[2.6rem] break-words text-[13.5px] font-bold leading-snug text-ink line-clamp-none sm:text-[14px]">
           {s.name}
         </h2>
 
@@ -112,7 +149,7 @@ export function ServiceCard({ service: s, index }: { service: CatalogService; in
         <div className="mt-auto flex items-end justify-between gap-2 pt-2.5">
           <div>
             <p className="text-[9px] font-medium uppercase tracking-wide text-muted">Starting at</p>
-            <p className="text-base sm:text-[17px] font-bold tracking-tight text-ink">
+            <p className="text-base font-bold tracking-tight text-ink sm:text-[17px]">
               {formatPrice(s.basePrice)}
             </p>
           </div>

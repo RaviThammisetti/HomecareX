@@ -1,7 +1,8 @@
 import clsx from "clsx";
-import { Check, Wallet } from "lucide-react";
+import { Check, Sparkles, Wallet } from "lucide-react";
 import { ErrorState } from "@/components/customer";
 import type { PriceQuote } from "@/types/pricing";
+import type { EvaluatedDiscountCredit } from "@/types/payment";
 import { formatINR } from "../formatMoney";
 
 export interface ReferralEligibility {
@@ -22,20 +23,34 @@ export interface PriceBreakdownProps {
   errorMessage?: string;
   onRetry: () => void;
   walletBalance?: number;
+  depositBalance?: number;
+  bonusBalance?: number;
+  gstRate?: number;
+  discountCredits?: EvaluatedDiscountCredit[];
+  totalOfferDiscount?: number;
+  usableBonus?: number;
+  usableNow?: number;
   isWalletSelected?: boolean;
   onToggleWallet?: () => void;
   walletApplied?: number;
+  offerDiscountApplied?: number;
+  displayGst?: number;
   remainingPayable?: number;
+  displayTotal?: number;
   // Backwards-compatible props
   referralEligibility?: ReferralEligibility | null;
   useReferralWallet?: boolean;
   onToggleReferralWallet?: () => void;
   walletUsed?: number;
-  displayGst?: number;
-  displayTotal?: number;
 }
 
-function Row({ label, value, muted = false, positive = false, strong = false }: {
+function Row({
+  label,
+  value,
+  muted = false,
+  positive = false,
+  strong = false,
+}: {
   label: string;
   value: string;
   muted?: boolean;
@@ -44,7 +59,11 @@ function Row({ label, value, muted = false, positive = false, strong = false }: 
 }) {
   const tone = positive ? "text-green-700" : muted ? "text-muted" : "text-ink";
   return (
-    <div className={`flex items-baseline justify-between gap-4 text-sm ${tone} ${strong ? "font-semibold" : ""}`}>
+    <div
+      className={`flex items-baseline justify-between gap-4 text-sm ${tone} ${
+        strong ? "font-semibold" : ""
+      }`}
+    >
       <dt>{label}</dt>
       <dd className="shrink-0 tabular-nums">{value}</dd>
     </div>
@@ -74,14 +93,23 @@ export default function PriceBreakdown({
   errorMessage,
   onRetry,
   walletBalance = 0,
+  depositBalance,
+  bonusBalance,
+  gstRate,
+  discountCredits,
+  totalOfferDiscount = 0,
+  usableBonus = 0,
+  usableNow,
   isWalletSelected,
   onToggleWallet,
   walletApplied,
+  offerDiscountApplied,
+  displayGst,
   remainingPayable,
+  displayTotal,
   useReferralWallet,
   onToggleReferralWallet,
   walletUsed,
-  displayTotal,
 }: PriceBreakdownProps) {
   if (isLoading) return <BreakdownSkeleton />;
   if (isError || !quote) {
@@ -96,24 +124,83 @@ export default function PriceBreakdown({
 
   const selected = isWalletSelected ?? useReferralWallet ?? false;
   const handleToggle = onToggleWallet ?? onToggleReferralWallet;
+
+  const currentWalletBalance = walletBalance ?? 0;
+  const currentBonusBalance = bonusBalance !== undefined ? bonusBalance : 0;
+  const currentDepositBalance =
+    depositBalance !== undefined
+      ? depositBalance
+      : Math.max(0, currentWalletBalance - currentBonusBalance);
+  const totalWalletMoney = currentDepositBalance + currentBonusBalance;
+
+  const credits = discountCredits ?? [];
+  const eligibleCredits = credits.filter((c) => c.eligible);
+  const ineligibleCredits = credits.filter((c) => !c.eligible);
+
+  const calculatedUsableNow =
+    usableNow !== undefined
+      ? usableNow
+      : totalOfferDiscount + (usableBonus || totalWalletMoney);
+
+  const canUseWallet = calculatedUsableNow > 0;
+
+  // Deduction lines when selected
+  const appliedOfferDiscount = selected
+    ? (offerDiscountApplied ?? totalOfferDiscount ?? 0)
+    : 0;
+  const appliedWalletBonus = selected
+    ? (walletApplied ?? walletUsed ?? 0)
+    : 0;
+
   const originalTotal = quote.total;
-  const finalWalletApplied =
-    walletApplied ?? walletUsed ?? (selected ? Math.min(Math.max(0, walletBalance), originalTotal) : 0);
   const finalTotal =
-    remainingPayable ?? displayTotal ?? (selected ? Math.max(0, originalTotal - finalWalletApplied) : originalTotal);
+    remainingPayable ??
+    displayTotal ??
+    (selected
+      ? Math.max(0, originalTotal - appliedOfferDiscount - appliedWalletBonus)
+      : originalTotal);
+  const gstToDisplay =
+    selected && displayGst !== undefined ? displayGst : quote.gst;
+
+  const effectiveGstPercent =
+    gstRate !== undefined
+      ? Math.round(gstRate * 100)
+      : quote.gstPercent !== undefined
+        ? quote.gstPercent
+        : quote.gstRate !== undefined
+          ? Math.round(quote.gstRate * 100)
+          : undefined;
 
   const [base, ...addOns] = quote.lines;
 
   return (
-    <dl aria-label="Price breakdown" aria-busy={isRefreshing} className={`space-y-2 ${isRefreshing ? "opacity-60" : ""}`}>
+    <dl
+      aria-label="Price breakdown"
+      aria-busy={isRefreshing}
+      className={`space-y-2 ${isRefreshing ? "opacity-60" : ""}`}
+    >
       {/* 1. Service price */}
-      <Row label={`${base.name} × ${base.quantity}`} value={formatINR(base.amount)} />
+      <Row
+        label={`${base.name} × ${base.quantity}`}
+        value={formatINR(base.amount)}
+      />
       {addOns.map((l) => (
-        <Row key={l.refId} label={l.quantity > 1 ? `${l.name} × ${l.quantity}` : l.name} value={`+${formatINR(l.amount)}`} muted />
+        <Row
+          key={l.refId}
+          label={l.quantity > 1 ? `${l.name} × ${l.quantity}` : l.name}
+          value={`+${formatINR(l.amount)}`}
+          muted
+        />
       ))}
 
       {/* 2. Evening demand charge / Surge */}
-      {quote.surge > 0 && <Row label={quote.surgeLabel ?? "Evening demand"} value={`+${formatINR(quote.surge)}`} muted />}
+      {quote.surge > 0 && (
+        <Row
+          label={quote.surgeLabel ?? "Evening demand"}
+          value={`+${formatINR(quote.surge)}`}
+          muted
+        />
+      )}
 
       {/* 3. Subtotal */}
       <div className="border-t border-line pt-1.5">
@@ -130,74 +217,155 @@ export default function PriceBreakdown({
       )}
 
       {/* HomeCareX Wallet interactive component */}
-      <div className="py-0.5">
+      <div className="py-1">
         <div
           role="button"
-          tabIndex={0}
+          tabIndex={canUseWallet ? 0 : -1}
           aria-pressed={selected}
+          aria-disabled={!canUseWallet}
           onClick={() => {
-            handleToggle?.();
+            if (canUseWallet) handleToggle?.();
           }}
           onKeyDown={(e) => {
-            if (e.key === "Enter" || e.key === " ") {
+            if ((e.key === "Enter" || e.key === " ") && canUseWallet) {
               e.preventDefault();
               handleToggle?.();
             }
           }}
           className={clsx(
-            "flex items-center justify-between gap-3 px-3.5 py-3 rounded-2xl cursor-pointer transition-all duration-200 select-none",
-            selected
-              ? "border-2 border-[#6366F1] bg-[#F5F3FF]/40 shadow-xs"
-              : "border border-slate-200 bg-white hover:border-slate-300"
+            "rounded-2xl p-3.5 transition-all duration-200 select-none",
+            !canUseWallet
+              ? "border border-slate-200 bg-slate-50/60 opacity-80 cursor-not-allowed"
+              : selected
+              ? "border-2 border-[#6366F1] bg-[#F5F3FF]/50 shadow-xs cursor-pointer"
+              : "border border-slate-200 bg-white hover:border-slate-300 cursor-pointer"
           )}
         >
-          <div className="flex items-center gap-3 min-w-0">
-            <div className="relative flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#EEF2FF] text-[#4F46E5]">
-              <Wallet className="h-5 w-5" />
-              <span className="absolute -bottom-0.5 -right-0.5 flex h-4 w-4 items-center justify-center rounded-full bg-[#16A34A] text-white ring-2 ring-white">
-                <Check className="h-2.5 w-2.5 stroke-[3]" />
-              </span>
+          {/* Header row: Icon + Title + Checkbox */}
+          <div className="flex items-center justify-between gap-3">
+            <div className="flex items-center gap-3 min-w-0">
+              <div className="relative flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#EEF2FF] text-[#4F46E5]">
+                <Wallet className="h-5 w-5" />
+                {canUseWallet && (
+                  <span className="absolute -bottom-0.5 -right-0.5 flex h-4 w-4 items-center justify-center rounded-full bg-[#16A34A] text-white ring-2 ring-white">
+                    <Check className="h-2.5 w-2.5 stroke-[3]" />
+                  </span>
+                )}
+              </div>
+              <div className="min-w-0">
+                <p className="text-xs sm:text-sm font-bold text-slate-900 leading-snug">
+                  HomeCareX Wallet
+                </p>
+                <p className="text-[11px] text-slate-500 leading-tight">
+                  Use your rewards &amp; offer discounts
+                </p>
+              </div>
             </div>
-            <div className="min-w-0">
-              <p className="text-xs sm:text-sm font-bold text-slate-900 leading-snug">
-                HomeCareX Wallet
-              </p>
-              <p className="text-[11px] sm:text-xs font-semibold text-[#6366F1] leading-tight">
-                {formatINR(walletBalance)} Balance
-              </p>
+
+            <div className="shrink-0">
+              <div
+                className={clsx(
+                  "flex h-5 w-5 items-center justify-center rounded-md transition-colors",
+                  !canUseWallet
+                    ? "border-2 border-slate-200 bg-slate-100"
+                    : selected
+                    ? "bg-[#6366F1] text-white"
+                    : "border-2 border-slate-300 bg-white"
+                )}
+              >
+                {selected && <Check className="h-3.5 w-3.5 stroke-[3]" />}
+              </div>
             </div>
           </div>
-          <div className="shrink-0">
-            <div
-              className={clsx(
-                "flex h-5 w-5 items-center justify-center rounded-md transition-colors",
-                selected
-                  ? "bg-[#6366F1] text-white"
-                  : "border-2 border-slate-300 bg-white"
-              )}
-            >
-              {selected && <Check className="h-3.5 w-3.5 stroke-[3]" />}
+
+          {/* Details lines: Bonus balance, Offer discounts, Ineligible credits, Usable now */}
+          <div className="mt-3 pt-2.5 border-t border-slate-100 space-y-1.5 text-xs">
+            {/* Line 1: Wallet balance */}
+            <div className="flex items-center justify-between text-slate-700">
+              <span className="font-medium">Wallet balance:</span>
+              <span className="font-semibold tabular-nums">
+                {formatINR(totalWalletMoney)}
+              </span>
+            </div>
+
+            {/* Line 2: Eligible offer discounts */}
+            {eligibleCredits.map((credit) => (
+              <div
+                key={credit.id}
+                className="flex items-center justify-between text-[#4F46E5] font-semibold"
+              >
+                <span className="flex items-center gap-1 min-w-0">
+                  <Sparkles className="h-3 w-3 shrink-0" />
+                  <span className="truncate">
+                    Offer discount ({credit.offerName}):
+                  </span>
+                </span>
+                <span className="shrink-0 tabular-nums">
+                  {formatINR(credit.amount)}
+                </span>
+              </div>
+            ))}
+
+            {/* Ineligible discount credits (greyed out with reason) */}
+            {ineligibleCredits.map((credit) => (
+              <div
+                key={credit.id}
+                className="flex items-center justify-between text-slate-400 italic text-[11px]"
+              >
+                <span className="truncate pr-2">
+                  {credit.reason ||
+                    `${credit.offerName} ₹${credit.amount} not applicable`}
+                </span>
+                <span className="shrink-0 line-through">
+                  ₹{credit.amount}
+                </span>
+              </div>
+            ))}
+
+            {/* Line 3: Usable now */}
+            <div className="flex items-center justify-between pt-1 font-bold text-emerald-700 border-t border-dashed border-slate-200">
+              <span>Usable now:</span>
+              <span className="tabular-nums">
+                {formatINR(calculatedUsableNow)}
+              </span>
             </div>
           </div>
         </div>
       </div>
 
-      {/* 5. HomeCareX Wallet deduction row (green text, negative amount) */}
-      {selected && finalWalletApplied > 0 && (
+      {/* 5. Offer discount row when selected */}
+      {selected && appliedOfferDiscount > 0 && (
         <Row
-          label="HomeCareX Wallet"
-          value={`−${formatINR(finalWalletApplied)}`}
+          label="Offer discount"
+          value={`−${formatINR(appliedOfferDiscount)}`}
           positive
         />
       )}
 
       {/* 6. Convenience fee */}
-      <Row label="Convenience fee" value={formatINR(quote.convenienceFee)} muted />
+      <Row
+        label="Convenience fee"
+        value={formatINR(quote.convenienceFee)}
+        muted
+      />
 
-      {/* 7. GST */}
-      <Row label="GST" value={formatINR(quote.gst)} muted />
+      {/* 7. GST (on discounted base) */}
+      <Row
+        label={effectiveGstPercent !== undefined ? `GST (${effectiveGstPercent}%)` : "GST"}
+        value={formatINR(gstToDisplay)}
+        muted
+      />
 
-      {/* 8. Final Total Payable */}
+      {/* 8. Wallet row when selected */}
+      {selected && appliedWalletBonus > 0 && (
+        <Row
+          label="Wallet balance"
+          value={`−${formatINR(appliedWalletBonus)}`}
+          positive
+        />
+      )}
+
+      {/* 9. Final Total Payable */}
       <div className="border-t border-line pt-1.5">
         <Row label="Total" value={formatINR(finalTotal)} strong />
       </div>

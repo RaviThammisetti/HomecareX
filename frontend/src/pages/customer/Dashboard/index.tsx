@@ -24,8 +24,9 @@ function SectionHeader({ title, to }: { title: string; to?: string }) {
     <div className="mb-3 flex items-center justify-between md:mb-4">
       <h2 className="text-base font-semibold text-ink md:text-lg">{title}</h2>
       {to && (
-        <Link to={to} className="text-sm font-medium text-brand hover:underline">
+        <Link to={to} className="inline-flex items-center gap-1 text-sm font-medium text-brand hover:underline">
           View all
+          <span aria-hidden="true">&rarr;</span>
         </Link>
       )}
     </div>
@@ -124,12 +125,12 @@ export default function Dashboard() {
       <HeroBanner categories={categories}>
         <SearchBar services={recommendedServices} />
         {recommendedServices.length > 0 && (
-          <div className="hero-rise mt-4 hidden flex-wrap justify-center gap-2.5 md:flex" style={{ "--i": 4 } as CSSProperties} aria-label="Popular searches">
-            {recommendedServices.slice(0, 4).map((s) => (
+          <div className="hero-rise mt-4 flex flex-wrap justify-center gap-2 sm:gap-2.5" style={{ "--i": 4 } as CSSProperties} aria-label="Popular searches">
+            {recommendedServices.map((s) => (
               <Link
                 key={s.id}
                 to={`${customerPath("/services")}?q=${encodeURIComponent(s.name)}`}
-                className="rounded-full border border-[#D9DCF7] bg-white px-4 py-1.5 text-[13px] font-medium text-ink transition-all hover:-translate-y-0.5 hover:border-brand hover:text-brand hover:shadow-[0_12px_18px_-12px_rgba(67,56,202,.55)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand"
+                className="rounded-full border border-[#D9DCF7] bg-white px-3.5 py-1.5 text-xs font-medium text-ink shadow-xs transition-all hover:-translate-y-0.5 hover:border-brand hover:text-brand hover:shadow-sm sm:px-4 sm:text-[13px] focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand"
               >
                 {s.name}
               </Link>
@@ -171,7 +172,7 @@ export default function Dashboard() {
 
       {recommendedServices.length > 0 && (
         <section className="dashboard-section">
-          <SectionHeader title="Services for you" />
+          <SectionHeader title="Services for you" to={customerPath("/services")} />
           <RecommendedServices services={recommendedServices} />
         </section>
       )}

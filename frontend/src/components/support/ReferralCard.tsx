@@ -135,7 +135,15 @@ function OfferDetails({ o }: { o: Offer }) {
 }
 
 export default function ReferralCard({ data }: { data: ReferralSummary }) {
-  const offers = data.offers ?? [];
+  const rawOffers = data.offers ?? [];
+  const seen = new Set<string>();
+  const offers: Offer[] = [];
+  for (const o of rawOffers) {
+    const key = (o.name || o.id).trim().toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    offers.push(o);
+  }
   if (!offers.length) {
     if (!data.code) return null;
     return (

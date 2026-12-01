@@ -67,7 +67,7 @@ import {
   type RazorpayInstance,
   type RazorpaySuccess,
 } from "@/features/payments";
-import type { CheckoutMethod } from "@/types/payment";
+import type { CheckoutMethod, WalletEligibilityData } from "@/types/payment";
 
 /* -------------------------------------------------------------------------- */
 /* Constants & helpers                                                        */
@@ -230,6 +230,7 @@ export default function StepReview() {
   const [showAllCoupons, setShowAllCoupons] = useState(false);
   const [mobileCouponsExpanded, setMobileCouponsExpanded] = useState(false);
   const [walletBalance, setWalletBalance] = useState<number>(0);
+  const [walletEligibility, setWalletEligibility] = useState<WalletEligibilityData | null>(null);
   const [isWalletSelected, setIsWalletSelected] = useState<boolean>(false);
   const inFlight = useRef(false);
   const mounted = useRef(true);
@@ -583,10 +584,18 @@ export default function StepReview() {
       if (typeof w?.balance === "number") {
         setWalletBalance(w.balance);
       }
+      if (draft.serviceId) {
+        const sub = quote?.subtotal ?? 0;
+        const elig = await walletApi.getEligibility(draft.serviceId, sub);
+        setWalletEligibility(elig);
+        if (typeof elig?.bonusBalance === "number") {
+          setWalletBalance(elig.bonusBalance);
+        }
+      }
     } catch (err) {
       console.warn("[wallet] Could not fetch wallet balance:", err);
     }
-  }, []);
+  }, [draft.serviceId, quote?.subtotal]);
 
   const handleToggleWallet = useCallback(() => {
     setIsWalletSelected((prev) => !prev);
@@ -605,10 +614,27 @@ export default function StepReview() {
         console.warn("[wallet] Could not fetch wallet balance:", err);
       });
 
+    if (draft.serviceId) {
+      const sub = quote?.subtotal ?? 0;
+      walletApi
+        .getEligibility(draft.serviceId, sub)
+        .then((elig) => {
+          if (isMounted && elig) {
+            setWalletEligibility(elig);
+            if (typeof elig.bonusBalance === "number") {
+              setWalletBalance(elig.bonusBalance);
+            }
+          }
+        })
+        .catch((err) => {
+          console.warn("[wallet] Could not fetch eligibility:", err);
+        });
+    }
+
     return () => {
       isMounted = false;
     };
-  }, []);
+  }, [draft.serviceId, quote?.subtotal]);
   const handleApplyCoupon = async (code: string) => {
     if (!baseRequest) return;
     setCouponError(null);
@@ -1363,11 +1389,48 @@ export default function StepReview() {
   const address = draft.addressSnapshot;
   const dateLabel = draft.date ? prettyDate(draft.date) : "Mon, 2 Nov, 2026";
   const originalTotal = quote?.total ?? 0;
+
+  // Calculation rule:
+  // 1. Subtotal
+  // 2. Minus offer discount (reduces the amount GST is calculated on)
+  // 3. Plus convenience fee and GST on the discounted amount
+  // 4. Minus wallet bonus, which acts as a payment and does not change GST
+  // 5. Total payable
+  const totalOfferDiscount = isWalletSelected ? (walletEligibility?.totalOfferDiscount ?? 0) : 0;
+  const couponDiscount = quote?.coupon?.discount ?? quote?.discount ?? 0;
+  const convenienceFee = quote?.convenienceFee ?? 29;
+
+  const baseSubtotal = quote?.subtotal ?? 0;
+  const discountedBase = Math.max(0, baseSubtotal - couponDiscount - totalOfferDiscount);
+
+  // Dynamic GST rate from quote or wallet eligibility, fallback to calculating from quote or admin setting
+  const effectiveGstRate =
+    quote?.gstRate ??
+    (quote?.gstPercent !== undefined ? quote.gstPercent / 100 : undefined) ??
+    walletEligibility?.gstRate ??
+    (walletEligibility?.gstPercent !== undefined ? walletEligibility.gstPercent / 100 : undefined) ??
+    (quote && quote.subtotal - couponDiscount + convenienceFee > 0
+      ? quote.gst / (quote.subtotal - couponDiscount + convenienceFee)
+      : 0.10);
+
+  const calculatedGst = isWalletSelected && totalOfferDiscount > 0
+    ? Math.round((discountedBase + convenienceFee) * effectiveGstRate)
+    : (quote?.gst ?? Math.round((discountedBase + convenienceFee) * effectiveGstRate));
+
+  const totalBeforeBonus = discountedBase + convenienceFee + calculatedGst;
+  const totalWalletMoney =
+    walletEligibility?.walletBalance ??
+    walletBalance ??
+    ((walletEligibility?.depositBalance ?? 0) + (walletEligibility?.bonusBalance ?? 0));
   const walletApplied = isWalletSelected
-    ? Math.min(Math.max(0, walletBalance), originalTotal)
+    ? Math.min(totalWalletMoney, totalBeforeBonus)
     : 0;
-  const remainingPayable = Math.max(0, originalTotal - walletApplied);
-  const displayTotal = remainingPayable;
+
+  const displayTotal = isWalletSelected
+    ? Math.max(0, totalBeforeBonus - walletApplied)
+    : originalTotal;
+
+  const remainingPayable = displayTotal;
   const isZeroTotal = Boolean(quoteReady && displayTotal === 0);
 
   const payLabel = isSubmitting
@@ -1378,7 +1441,9 @@ export default function StepReview() {
         ? "Place order"
         : "Confirm & Pay";
   const totalText = quoteReady && quote ? formatINR(displayTotal) : "—";
-  const saving = quoteReady && quote && quote.discount > 0 ? quote.discount : 0;
+  const saving = quoteReady && quote
+    ? (quote.discount > 0 ? quote.discount : 0) + (isWalletSelected ? (totalOfferDiscount + walletApplied) : 0)
+    : 0;
   const couponBusy = !online || isSubmitting || isValidating;
 
   const applyDraftCoupon = () => {
@@ -2003,11 +2068,21 @@ export default function StepReview() {
               isError={isError}
               errorMessage={quoteError?.message}
               onRetry={() => void refetch()}
-              walletBalance={walletBalance}
+              walletBalance={walletEligibility?.walletBalance ?? walletBalance}
+              depositBalance={walletEligibility?.depositBalance}
+              bonusBalance={walletEligibility?.bonusBalance}
+              gstRate={effectiveGstRate}
+              discountCredits={walletEligibility?.discountCredits}
+              totalOfferDiscount={walletEligibility?.totalOfferDiscount ?? 0}
+              usableBonus={walletEligibility?.usableBonus ?? 0}
+              usableNow={walletEligibility?.usableNow ?? 0}
               isWalletSelected={isWalletSelected}
               onToggleWallet={handleToggleWallet}
               walletApplied={walletApplied}
+              offerDiscountApplied={totalOfferDiscount}
+              displayGst={calculatedGst}
               remainingPayable={remainingPayable}
+              displayTotal={displayTotal}
             />
           </div>
         </div>
@@ -2513,11 +2588,21 @@ export default function StepReview() {
                   isError={isError}
                   errorMessage={quoteError?.message}
                   onRetry={() => void refetch()}
-                  walletBalance={walletBalance}
+                  walletBalance={walletEligibility?.walletBalance ?? walletBalance}
+                  depositBalance={walletEligibility?.depositBalance}
+                  bonusBalance={walletEligibility?.bonusBalance}
+                  gstRate={effectiveGstRate}
+                  discountCredits={walletEligibility?.discountCredits}
+                  totalOfferDiscount={walletEligibility?.totalOfferDiscount ?? 0}
+                  usableBonus={walletEligibility?.usableBonus ?? 0}
+                  usableNow={walletEligibility?.usableNow ?? 0}
                   isWalletSelected={isWalletSelected}
                   onToggleWallet={handleToggleWallet}
                   walletApplied={walletApplied}
+                  offerDiscountApplied={totalOfferDiscount}
+                  displayGst={calculatedGst}
                   remainingPayable={remainingPayable}
+                  displayTotal={displayTotal}
                 />
               </div>
               <div className="hidden space-y-3 border-t border-line bg-canvas px-6 py-5 lg:block">

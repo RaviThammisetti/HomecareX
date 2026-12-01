@@ -1,13 +1,23 @@
 import { randomBytes } from "node:crypto";
 import mongoose, { Types } from "mongoose";
-import { ReferralCodeModel, ReferralModel, ReferralOfferCodeModel } from "./referrals.model";
+import {
+  ReferralCodeModel,
+  ReferralModel,
+  ReferralOfferCodeModel,
+} from "./referrals.model";
 import { UserModel } from "../../models/User";
 import BookingModel from "../../models/Booking";
-import { WalletLedgerModel, WalletModel } from "../../models/Wallet";
+import { WalletLedgerModel, WalletModel, type LedgerType } from "../../models/Wallet";
+import { DiscountCreditModel } from "../../models/DiscountCredit";
 import { PartnerModel } from "../../models/Partner";
 import WalletTransactionModel from "../partner-wallet/WalletTransaction";
+import { notify } from "../notifications/notifications.service";
 import { HttpError } from "../auth/auth.types";
-import { referralProgramsService, programDiscount, type ProgramLike } from "./referral-programs.service";
+import {
+  referralProgramsService,
+  programDiscount,
+  type ProgramLike,
+} from "./referral-programs.service";
 import { ReferralProgramModel } from "./referral-programs.model";
 import { CategoryModel } from "../../models/Category";
 import { ServiceModel } from "../../models/Service";
@@ -61,9 +71,13 @@ export function offerCodeCandidate(
   attempt: number,
 ): string {
   let base = referralCodeBase(name);
-  if (base === CODE_PREFIX) base = `${CODE_PREFIX}${randomBytes(3).toString("hex").toUpperCase()}`;
+  if (base === CODE_PREFIX)
+    base = `${CODE_PREFIX}${randomBytes(3).toString("hex").toUpperCase()}`;
   const suffix =
-    (programName ?? "").toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 8) || "OFFER";
+    (programName ?? "")
+      .toUpperCase()
+      .replace(/[^A-Z0-9]/g, "")
+      .slice(0, 8) || "OFFER";
   const plain = `${base}-${suffix}`;
   if (attempt === 0) return plain;
   if (attempt <= 4) return `${plain}${attempt + 1}`;
@@ -71,8 +85,16 @@ export function offerCodeCandidate(
 }
 
 /** The customer's own code for one offer; created on first use and then stable (renaming the offer keeps it). */
-async function offerCodeFor(userId: string, userName: string | null | undefined, programId: string, programName: string) {
-  const existing = await ReferralOfferCodeModel.findOne({ referrerId: userId, programId });
+async function offerCodeFor(
+  userId: string,
+  userName: string | null | undefined,
+  programId: string,
+  programName: string,
+) {
+  const existing = await ReferralOfferCodeModel.findOne({
+    referrerId: userId,
+    programId,
+  });
   if (existing) return existing.code;
   for (let attempt = 0; attempt < 10; attempt++) {
     try {
@@ -84,11 +106,18 @@ async function offerCodeFor(userId: string, userName: string | null | undefined,
       return row.code;
     } catch (error) {
       if (!duplicate(error)) throw error;
-      const concurrent = await ReferralOfferCodeModel.findOne({ referrerId: userId, programId });
+      const concurrent = await ReferralOfferCodeModel.findOne({
+        referrerId: userId,
+        programId,
+      });
       if (concurrent) return concurrent.code;
     }
   }
-  throw new HttpError(503, "Could not generate your referral code. Please retry.", "REFERRAL_UNAVAILABLE");
+  throw new HttpError(
+    503,
+    "Could not generate your referral code. Please retry.",
+    "REFERRAL_UNAVAILABLE",
+  );
 }
 
 /**
@@ -108,21 +137,33 @@ async function activeOffers(userId: string) {
     .sort({ createdAt: -1 })
     .lean();
   if (!rows.length) return [];
-  const categoryIds = rows.flatMap((r) => (r.categoryIds ?? []).map(String));
-  const serviceIds = rows.flatMap((r) => (r.serviceIds ?? []).map(String));
+  const seenNames = new Set<string>();
+  const uniqueRows: typeof rows = [];
+  for (const r of rows) {
+    const key = (r.name || "").trim().toLowerCase();
+    if (seenNames.has(key)) continue;
+    seenNames.add(key);
+    uniqueRows.push(r);
+  }
+  const categoryIds = uniqueRows.flatMap((r) => (r.categoryIds ?? []).map(String));
+  const serviceIds = uniqueRows.flatMap((r) => (r.serviceIds ?? []).map(String));
   const [cats, svcs, user] = await Promise.all([
     categoryIds.length
-      ? CategoryModel.find({ _id: { $in: categoryIds } }).select("name").lean<{ _id: Types.ObjectId; name: string }[]>()
+      ? CategoryModel.find({ _id: { $in: categoryIds } })
+          .select("name")
+          .lean<{ _id: Types.ObjectId; name: string }[]>()
       : [],
     serviceIds.length
-      ? ServiceModel.find({ _id: { $in: serviceIds } }).select("name").lean<{ _id: Types.ObjectId; name: string }[]>()
+      ? ServiceModel.find({ _id: { $in: serviceIds } })
+          .select("name")
+          .lean<{ _id: Types.ObjectId; name: string }[]>()
       : [],
     UserModel.findById(userId).select("name").lean<{ name?: string | null }>(),
   ]);
   const catName = new Map(cats.map((c) => [String(c._id), c.name]));
   const svcName = new Map(svcs.map((c) => [String(c._id), c.name]));
   const out = [];
-  for (const r of rows) {
+  for (const r of uniqueRows) {
     out.push({
       id: String(r._id),
       name: r.name,
@@ -131,8 +172,13 @@ async function activeOffers(userId: string) {
       appliesTo:
         r.scope === "ALL"
           ? []
-          : (r.scope === "CATEGORY" ? r.categoryIds ?? [] : r.serviceIds ?? [])
-              .map((id) => (r.scope === "CATEGORY" ? catName : svcName).get(String(id)))
+          : (r.scope === "CATEGORY"
+              ? (r.categoryIds ?? [])
+              : (r.serviceIds ?? [])
+            )
+              .map((id) =>
+                (r.scope === "CATEGORY" ? catName : svcName).get(String(id)),
+              )
               .filter((n): n is string => Boolean(n)),
       discountType: r.discountType,
       value: r.value,
@@ -152,7 +198,13 @@ async function firstPaidBooking(customerId: string) {
     customerId,
     paymentStatus: "PAID",
     status: {
-      $nin: ["pending_payment", "cancelled_by_customer", "cancelled_by_partner", "cancelled_by_admin", "no_show"],
+      $nin: [
+        "pending_payment",
+        "cancelled_by_customer",
+        "cancelled_by_partner",
+        "cancelled_by_admin",
+        "no_show",
+      ],
     },
   })
     .sort({ "paymentDetails.paidAt": 1, createdAt: 1, _id: 1 })
@@ -162,9 +214,14 @@ async function firstPaidBooking(customerId: string) {
 
 /** First completed job of a partner (qualifies a partner-to-partner referral). */
 async function firstCompletedJob(partnerUserId: string) {
-  const partner = await PartnerModel.findOne({ userId: partnerUserId }).select("_id").lean<{ _id: Types.ObjectId }>();
+  const partner = await PartnerModel.findOne({ userId: partnerUserId })
+    .select("_id")
+    .lean<{ _id: Types.ObjectId }>();
   if (!partner) return null;
-  const job = await BookingModel.findOne({ partnerId: partner._id, status: "completed" })
+  const job = await BookingModel.findOne({
+    partnerId: partner._id,
+    status: "completed",
+  })
     .sort({ completedAt: 1, createdAt: 1, _id: 1 })
     .select("_id");
   return job?._id ?? null;
@@ -181,13 +238,26 @@ async function creditReferralWallet(
   referenceId: string,
   description: string,
   session: mongoose.ClientSession,
+  type: LedgerType = "referral_reward",
 ) {
   if (!(rupees > 0)) return;
   if (audience === "PARTNER") {
-    const partner = await PartnerModel.findOne({ userId }).select("_id").session(session).lean<{ _id: Types.ObjectId }>();
+    const partner = await PartnerModel.findOne({ userId })
+      .select("_id")
+      .session(session)
+      .lean<{ _id: Types.ObjectId }>();
     if (!partner) return; // no partner profile (yet): nothing to credit
     await WalletTransactionModel.create(
-      [{ partnerId: partner._id, type: "incentive", amount: rupees, status: "settled", description, referenceId }],
+      [
+        {
+          partnerId: partner._id,
+          type: "incentive",
+          amount: rupees,
+          status: "settled",
+          description,
+          referenceId,
+        },
+      ],
       { session },
     );
     return;
@@ -198,7 +268,17 @@ async function creditReferralWallet(
     { new: true, upsert: true, session, setDefaultsOnInsert: true },
   );
   await WalletLedgerModel.create(
-    [{ walletId: wallet._id, userId, type: "referral_reward", amount: rupees, balanceAfter: wallet.balance, description, referenceId }],
+    [
+      {
+        walletId: wallet._id,
+        userId,
+        type,
+        amount: rupees,
+        balanceAfter: wallet.balance,
+        description,
+        referenceId,
+      },
+    ],
     { session },
   );
 }
@@ -233,7 +313,10 @@ export const referralsService = {
       "REFERRAL_UNAVAILABLE",
     );
   },
-  async resolve(code: string): Promise<string> {
+  async resolve(
+    code: string,
+    role: "customer" | "partner" = "customer",
+  ): Promise<string> {
     const trimmed = code.trim().toUpperCase();
     const withHyphen = trimmed.replace(/\s+/g, "-");
     const match = await ReferralCodeModel.findOne({
@@ -254,6 +337,14 @@ export const referralsService = {
       }
       return String(match.referrerId);
     }
+
+    // Partner codes are plain codes only (offer codes belong to customers).
+    if (role === "partner")
+      throw new HttpError(
+        400,
+        "This referral code is not valid.",
+        "INVALID_REFERRAL",
+      );
 
     const offer = await ReferralOfferCodeModel.findOne({
       code: { $in: [trimmed, withHyphen] },
@@ -296,7 +387,10 @@ export const referralsService = {
           }).lean();
           const matchingProgram = programs.find((p) => {
             const s =
-              (p.name ?? "").toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 8) || "OFFER";
+              (p.name ?? "")
+                .toUpperCase()
+                .replace(/[^A-Z0-9]/g, "")
+                .slice(0, 8) || "OFFER";
             return s === suffixPart;
           });
           if (matchingProgram) {
@@ -320,7 +414,16 @@ export const referralsService = {
    * Who a sign-up code belongs to and which offer it carries. An offer code (HCXNAME-WELCOME) is tied to
    * that offer; a plain customer code has programId null (the best offer then applies at booking time).
    */
-  async resolveInvite(code: string): Promise<{ referrerId: string; programId: string | null }> {
+  async resolveInvite(
+    code: string,
+    role: "customer" | "partner" = "customer",
+  ): Promise<{ referrerId: string; programId: string | null }> {
+    // Partner-to-partner uses the plain partner code (the reward comes from the best live partner offer).
+    if (role === "partner")
+      return {
+        referrerId: await referralsService.resolve(code, "partner"),
+        programId: null,
+      };
     const trimmed = code.trim().toUpperCase();
     const withHyphen = trimmed.replace(/\s+/g, "-");
     let offer = await ReferralOfferCodeModel.findOne({
@@ -340,7 +443,11 @@ export const referralsService = {
             status: "active",
           });
           if (!referrerOk) {
-            throw new HttpError(400, "This referral code is not valid.", "INVALID_REFERRAL");
+            throw new HttpError(
+              400,
+              "This referral code is not valid.",
+              "INVALID_REFERRAL",
+            );
           }
           const now = new Date();
           const programs = await ReferralProgramModel.find({
@@ -352,7 +459,10 @@ export const referralsService = {
           }).lean();
           const matchingProgram = programs.find((p) => {
             const s =
-              (p.name ?? "").toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 8) || "OFFER";
+              (p.name ?? "")
+                .toUpperCase()
+                .replace(/[^A-Z0-9]/g, "")
+                .slice(0, 8) || "OFFER";
             return s === suffixPart;
           });
           if (matchingProgram) {
@@ -363,23 +473,38 @@ export const referralsService = {
                 code: withHyphen,
               });
             } catch {
-              offer = await ReferralOfferCodeModel.findOne({ code: withHyphen });
+              offer = await ReferralOfferCodeModel.findOne({
+                code: withHyphen,
+              });
             }
           }
         }
       }
     }
 
-    if (!offer) return { referrerId: await referralsService.resolve(code), programId: null };
+    if (!offer)
+      return {
+        referrerId: await referralsService.resolve(code),
+        programId: null,
+      };
     const [referrerOk, program] = await Promise.all([
-      UserModel.exists({ _id: offer.referrerId, role: "customer", status: "active" }),
+      UserModel.exists({
+        _id: offer.referrerId,
+        role: "customer",
+        status: "active",
+      }),
       ReferralProgramModel.findById(offer.programId).lean<{
         active?: boolean;
         startAt?: Date | null;
         endAt?: Date | null;
       }>(),
     ]);
-    if (!referrerOk) throw new HttpError(400, "This referral code is not valid.", "INVALID_REFERRAL");
+    if (!referrerOk)
+      throw new HttpError(
+        400,
+        "This referral code is not valid.",
+        "INVALID_REFERRAL",
+      );
     const now = new Date();
     if (
       !program ||
@@ -387,8 +512,15 @@ export const referralsService = {
       (program.endAt && program.endAt < now) ||
       (program.startAt && program.startAt > now)
     )
-      throw new HttpError(400, "This referral offer is no longer available.", "REFERRAL_OFFER_ENDED");
-    return { referrerId: String(offer.referrerId), programId: String(offer.programId) };
+      throw new HttpError(
+        400,
+        "This referral offer is no longer available.",
+        "REFERRAL_OFFER_ENDED",
+      );
+    return {
+      referrerId: String(offer.referrerId),
+      programId: String(offer.programId),
+    };
   },
   async attach(
     refereeId: string,
@@ -420,12 +552,29 @@ export const referralsService = {
   async summary(userId: string, page: number) {
     try {
       await referralsService.syncRefereeReward(userId);
+      await ReferralModel.updateMany(
+        {
+          $or: [
+            { referrerId: new Types.ObjectId(userId) },
+            { refereeId: new Types.ObjectId(userId) },
+          ],
+          refereeCreditedAt: { $ne: null },
+          status: { $ne: "rewarded" },
+          audience: { $ne: "PARTNER" },
+        },
+        {
+          $set: { status: "rewarded" },
+        },
+      );
     } catch {
       // Non-fatal
     }
 
     const code = await referralsService.code(userId);
-    const filter = { referrerId: new Types.ObjectId(userId) };
+    const filter = {
+      referrerId: new Types.ObjectId(userId),
+      audience: { $ne: "PARTNER" as const },
+    };
     const [totals, entries, total, offers, referredByDoc] = await Promise.all([
       ReferralModel.aggregate<{
         invited: number;
@@ -439,7 +588,16 @@ export const referralsService = {
             invited: { $sum: 1 },
             completed: {
               $sum: {
-                $cond: [{ $in: ["$status", ["completed", "rewarded"]] }, 1, 0],
+                $cond: [
+                  {
+                    $and: [
+                      { $in: ["$status", ["completed", "rewarded"]] },
+                      { $ne: [{ $ifNull: ["$firstBookingId", null] }, null] },
+                    ],
+                  },
+                  1,
+                  0,
+                ],
               },
             },
             rewardPaise: {
@@ -448,7 +606,9 @@ export const referralsService = {
                   {
                     $or: [
                       { $eq: ["$status", "rewarded"] },
-                      { $ne: [{ $ifNull: ["$referrerCreditedAt", null] }, null] },
+                      {
+                        $ne: [{ $ifNull: ["$referrerCreditedAt", null] }, null],
+                      },
                     ],
                   },
                   "$rewardPaise",
@@ -495,7 +655,7 @@ export const referralsService = {
     const referrerRewardsPaise = totals[0]?.rewardPaise ?? 0;
     const refereeWelcomeRewardPaise =
       referredByDoc && referredByDoc.status === "rewarded"
-        ? (referredByDoc.rewardPaise || rewardPerReferralPaise || 5000)
+        ? referredByDoc.rewardPaise || rewardPerReferralPaise || 5000
         : 0;
     const totalRewardsPaise = referrerRewardsPaise + refereeWelcomeRewardPaise;
 
@@ -510,7 +670,9 @@ export const referralsService = {
       },
       entries: entries.map((row: any) => {
         const referee =
-          row.refereeId && typeof row.refereeId === "object" && !(row.refereeId instanceof Types.ObjectId)
+          row.refereeId &&
+          typeof row.refereeId === "object" &&
+          !(row.refereeId instanceof Types.ObjectId)
             ? row.refereeId
             : null;
         return {
@@ -539,9 +701,10 @@ export const referralsService = {
     };
   },
   /**
-   * Pays BOTH sides (referrer and the new friend) into their wallets when the friend's first booking
-   * (customer: first PAID booking) or first completed job (partner) qualifies.
-   * Database transaction + unique wallet reference: retries and concurrent bookings cannot double-credit.
+   * Customers: the friend AND the referrer are paid when the friend registers (creditRefereeSignupBonus);
+   * this only pays what is still owed (older referrals, or a signup credit that failed) once the friend's first
+   * booking is paid. Partners: both are paid here, after the new partner's first completed job.
+   * Database transaction + unique wallet references: retries and concurrent bookings cannot double-credit.
    */
   async rewardForReferee(refereeId: string) {
     const referral = await ReferralModel.findOne({
@@ -550,8 +713,12 @@ export const referralsService = {
     });
     if (!referral) return;
     assertNotSelfReferral(String(referral.referrerId), refereeId);
-    const audience: Audience = referral.audience === "PARTNER" ? "PARTNER" : "CUSTOMER";
-    const firstId = audience === "PARTNER" ? await firstCompletedJob(refereeId) : await firstPaidBooking(refereeId);
+    const audience: Audience =
+      referral.audience === "PARTNER" ? "PARTNER" : "CUSTOMER";
+    const firstId =
+      audience === "PARTNER"
+        ? await firstCompletedJob(refereeId)
+        : await firstPaidBooking(refereeId);
     if (!firstId) return;
     await ReferralModel.updateOne(
       { _id: referral._id, status: "invited" },
@@ -563,15 +730,21 @@ export const referralsService = {
     );
     const referrerPaise = Math.round(rewards.referrerRupees * 100);
     const refereePaise = Math.round(rewards.refereeRupees * 100);
-    // Customers are paid when the friend registers; here we only pay what is still owed
-    // (older referrals, or a signup credit that failed). Partners are paid here, after their first job.
     const friendDue = !(audience === "CUSTOMER" && referral.refereeCreditedAt);
-    const referrerDue = !(audience === "CUSTOMER" && referral.referrerCreditedAt);
+    const referrerDue = !(
+      audience === "CUSTOMER" && referral.referrerCreditedAt
+    );
     if (!(referrerDue && referrerPaise) && !(friendDue && refereePaise)) {
       if (!referrerDue && !friendDue) {
         await ReferralModel.updateOne(
           { _id: referral._id, status: "completed" },
-          { $set: { status: "rewarded", rewardedAt: new Date(), firstBookingId: firstId } },
+          {
+            $set: {
+              status: "rewarded",
+              rewardedAt: new Date(),
+              firstBookingId: firstId,
+            },
+          },
         );
       }
       return;
@@ -591,74 +764,240 @@ export const referralsService = {
         { new: true, session },
       );
       if (!claimed) return;
-      // 1. Credit Referrer Wallet
-      const referrerWallet = await WalletModel.findOneAndUpdate(
-        { userId: String(claimed.referrerId) },
-        { $inc: { balance: rewardPaise / 100 } },
-        { new: true, upsert: true, session, setDefaultsOnInsert: true },
-      );
-      await WalletLedgerModel.create(
-        [
-          {
-            walletId: referrerWallet._id,
-            userId: String(claimed.referrerId),
-            type: "referral_reward",
-            amount: rewardPaise / 100,
-            balanceAfter: referrerWallet.balance,
-            description: "Referral reward: friend's first completed booking",
-            referenceId: `referral:${claimed._id}:referrer`,
+      const id = String(claimed._id);
+      const partner = audience === "PARTNER";
+      if (referrerDue)
+        await creditReferralWallet(
+          audience,
+          String(claimed.referrerId),
+          referrerPaise / 100,
+          `referral:${id}:referrer`,
+          partner
+            ? "Referral reward: the partner you referred completed their first job"
+            : "Referral reward: your friend's first booking",
+          session,
+        );
+      if (friendDue)
+        await creditReferralWallet(
+          audience,
+          refereeId,
+          refereePaise / 100,
+          `referral:${id}:referee`,
+          partner
+            ? "Referral bonus: first job completed with a referral code"
+            : "Referral bonus: your first booking with a referral code",
+          session,
+        );
+    });
+  },
+  /**
+   * Signup bonus: when a customer registers with a referral code, BOTH the new customer and the referrer get
+   * their wallet credit straight away (no booking needed).
+   * Also creates a discount credit for the new friend only (the referrer gets NO discount).
+   * Safe to call twice: claimed once, and the wallet references are unique.
+   */
+  async creditRefereeSignupBonus(refereeId: string) {
+    const referral = await ReferralModel.findOne({
+      refereeId,
+      audience: { $ne: "PARTNER" as const },
+      refereeCreditedAt: null,
+    });
+    if (!referral) return;
+
+    let program = referral.programId
+      ? await ReferralProgramModel.findById(referral.programId).lean()
+      : null;
+    if (!program) {
+      const now = new Date();
+      program = await ReferralProgramModel.findOne({
+        active: true,
+        audience: { $ne: "PARTNER" },
+        $and: [
+          { $or: [{ startAt: null }, { startAt: { $lte: now } }] },
+          { $or: [{ endAt: null }, { endAt: { $gte: now } }] },
+        ],
+      })
+        .sort({ createdAt: -1 })
+        .lean();
+    }
+
+    const rewards = await referralProgramsService.rewardsFor(
+      program ? String(program._id) : null,
+      "CUSTOMER",
+    );
+    const refereePaise = Math.round(rewards.refereeRupees * 100);
+    const referrerPaise = Math.round(rewards.referrerRupees * 100);
+
+    const friendUser = await UserModel.findById(refereeId).select("name").lean<{ name?: string | null }>();
+    const friendName = friendUser?.name?.trim() || "A friend";
+
+    await mongoose.connection.transaction(async (session) => {
+      const now = new Date();
+      const claimed = await ReferralModel.findOneAndUpdate(
+        { _id: referral._id, refereeCreditedAt: null },
+        {
+          $set: {
+            refereeCreditedAt: now,
+            referrerCreditedAt: now,
+            refereeRewardPaise: refereePaise,
+            rewardPaise: referrerPaise,
+            status: "rewarded",
+            rewardedAt: now,
+            ...(program ? { programId: program._id } : {}),
           },
         },
         { new: true, session },
       );
       if (!claimed) return;
+      const id = String(claimed._id);
+
+      // a) Credit offer's bonus to referrer's wallet. Type "referral_reward" ("Referral Reward"), description "Referral bonus: <friend name> joined using your code <CODE>"
       await creditReferralWallet(
         "CUSTOMER",
         String(claimed.referrerId),
         referrerPaise / 100,
-        `referral:${String(claimed._id)}`,
-        "Referral reward: your friend joined with your referral code",
+        `referral:${id}:referrer`,
+        `Referral bonus: ${friendName} joined using your code ${referral.code}`,
         session,
+        "referral_reward",
       );
+
+      // b) Credit offer's bonus to new friend's wallet. Type "reward" ("Reward"), description "Welcome bonus: you joined with a referral code <CODE>"
       await creditReferralWallet(
         "CUSTOMER",
         refereeId,
-        paise / 100,
-        `referral-friend:${String(claimed._id)}`,
-        "Welcome bonus: you joined with a referral code",
+        refereePaise / 100,
+        `referral:${id}:referee`,
+        `Welcome bonus: you joined with a referral code ${referral.code}`,
         session,
+        "reward",
       );
 
-      // 2. Credit Referee (New Customer) Wallet
-      const refereeIdToCredit = claimed.refereeId ? String(claimed.refereeId) : refereeId;
-      if (refereeIdToCredit) {
-        const refereeWallet = await WalletModel.findOneAndUpdate(
-          { userId: refereeIdToCredit },
-          { $inc: { balance: rewardPaise / 100 } },
-          { new: true, upsert: true, session, setDefaultsOnInsert: true },
-        );
-        await WalletLedgerModel.create(
-          [
-            {
-              walletId: refereeWallet._id,
-              userId: refereeIdToCredit,
-              type: "referral_reward",
-              amount: rewardPaise / 100,
-              balanceAfter: refereeWallet.balance,
-              description: "Referral welcome bonus: first completed booking",
-              referenceId: `referral:${claimed._id}:referee`,
+      // c) Create a discount credit for the new friend only (referrer gets NO discount)
+      if (program) {
+        await DiscountCreditModel.findOneAndUpdate(
+          { userId: refereeId, referralId: referral._id },
+          {
+            $setOnInsert: {
+              userId: refereeId,
+              programId: program._id,
+              referralId: referral._id,
+              offerName: program.name,
+              code: referral.code,
+              discountType: program.discountType,
+              amount: program.value,
+              maxDiscount: program.maxDiscount ?? null,
+              minOrder: program.minOrder ?? 0,
+              scope: program.scope,
+              categoryIds: program.categoryIds ?? [],
+              serviceIds: program.serviceIds ?? [],
+              startAt: program.startAt ?? null,
+              validUntil: program.endAt ?? null,
+              status: "Available",
             },
-          ],
+          },
+          { upsert: true, new: true, session },
+        );
+
+        // Update offer's "Used" count
+        await ReferralProgramModel.updateOne(
+          { _id: program._id },
+          { $inc: { usedCount: 1 } },
           { session },
         );
       }
     });
+
+    // Notify both users
+    void notify(
+      String(referral.referrerId),
+      "offer.new",
+      {
+        message: `Referral bonus: ${friendName} joined using your code ${referral.code}`,
+        amount: referrerPaise / 100,
+      },
+    ).catch(() => null);
+
+    void notify(
+      refereeId,
+      "offer.new",
+      {
+        message: `Welcome bonus: you joined with a referral code ${referral.code}`,
+        amount: refereePaise / 100,
+      },
+    ).catch(() => null);
+  },
+  /**
+   * Ensures that a customer who registered with a referral code has their discount credit created,
+   * even if created in earlier tests, seeds or migrations.
+   */
+  async ensureCustomerDiscountCredits(userId: string) {
+    if (!Types.ObjectId.isValid(userId)) return;
+    const referral = await ReferralModel.findOne({
+      refereeId: userId,
+      audience: { $ne: "PARTNER" as const },
+    });
+    if (!referral) return;
+
+    const existingCredit = await DiscountCreditModel.findOne({
+      userId,
+      $or: [
+        { referralId: referral._id },
+        ...(referral.programId ? [{ programId: referral.programId }] : []),
+      ],
+    });
+    if (existingCredit) return;
+
+    let program = referral.programId
+      ? await ReferralProgramModel.findById(referral.programId).lean()
+      : null;
+    if (!program) {
+      const now = new Date();
+      program = await ReferralProgramModel.findOne({
+        active: true,
+        audience: { $ne: "PARTNER" },
+        $and: [
+          { $or: [{ startAt: null }, { startAt: { $lte: now } }] },
+          { $or: [{ endAt: null }, { endAt: { $gte: now } }] },
+        ],
+      })
+        .sort({ createdAt: -1 })
+        .lean();
+    }
+    if (!program) return;
+
+    await DiscountCreditModel.findOneAndUpdate(
+      { userId, referralId: referral._id },
+      {
+        $setOnInsert: {
+          userId,
+          programId: program._id,
+          referralId: referral._id,
+          offerName: program.name,
+          code: referral.code,
+          discountType: program.discountType,
+          amount: program.value,
+          maxDiscount: program.maxDiscount ?? null,
+          minOrder: program.minOrder ?? 0,
+          scope: program.scope,
+          categoryIds: program.categoryIds ?? [],
+          serviceIds: program.serviceIds ?? [],
+          startAt: program.startAt ?? null,
+          validUntil: program.endAt ?? null,
+          status: "Available",
+        },
+      },
+      { upsert: true, new: true },
+    );
   },
   /** Partner side of the Referrals page: own code, current reward, and who joined with it. */
   async partnerSummary(userId: string) {
     const code = await referralsService.code(userId);
     const rewards = await referralProgramsService.rewardsFor(null, "PARTNER");
-    const rows = await ReferralModel.find({ referrerId: userId, audience: "PARTNER" })
+    const rows = await ReferralModel.find({
+      referrerId: userId,
+      audience: "PARTNER",
+    })
       .sort({ createdAt: -1, _id: -1 })
       .limit(50)
       .lean();
@@ -669,7 +1008,10 @@ export const referralsService = {
       stats: {
         invited: rows.length,
         completed: rows.filter((r) => r.status !== "invited").length,
-        rewardsRupees: rows.filter((r) => r.status === "rewarded").reduce((sum, r) => sum + (r.rewardPaise ?? 0), 0) / 100,
+        rewardsRupees:
+          rows
+            .filter((r) => r.status === "rewarded")
+            .reduce((sum, r) => sum + (r.rewardPaise ?? 0), 0) / 100,
       },
       entries: rows.map((r) => ({
         id: String(r._id),
@@ -692,7 +1034,9 @@ export const referralsService = {
    */
   async refereeDiscount(userId: string, serviceId: string, orderValue: number) {
     if (!Types.ObjectId.isValid(userId)) return null;
-    const referral = await ReferralModel.findOne({ refereeId: userId }).select("_id discountBookingId programId").lean();
+    const referral = await ReferralModel.findOne({ refereeId: userId })
+      .select("_id discountBookingId programId")
+      .lean();
     if (!referral) return null;
 
     // If the referral discount was already applied to an active or completed booking, it cannot be reused.
@@ -732,7 +1076,11 @@ export const referralsService = {
 
     // Signed up with a specific offer's code: only that offer can apply. Generic code: best offer wins.
     if (referral.programId)
-      return referralProgramsService.forProgram(String(referral.programId), serviceId, orderValue);
+      return referralProgramsService.forProgram(
+        String(referral.programId),
+        serviceId,
+        orderValue,
+      );
     return referralProgramsService.bestFor(serviceId, orderValue);
   },
   /** Called after the booking is created: remembers which program gave the discount. */
@@ -744,9 +1092,18 @@ export const referralsService = {
   ) {
     await ReferralModel.updateOne(
       { refereeId: userId },
-      { $set: { discountBookingId: bookingId, discountProgramId: programId, discountAmount: amount } },
+      {
+        $set: {
+          discountBookingId: bookingId,
+          discountProgramId: programId,
+          discountAmount: amount,
+        },
+      },
     );
-    await ReferralProgramModel.updateOne({ _id: programId }, { $inc: { usedCount: 1 } });
+    await ReferralProgramModel.updateOne(
+      { _id: programId },
+      { $inc: { usedCount: 1 } },
+    );
   },
   async reconcile() {
     try {
@@ -763,14 +1120,23 @@ export const referralsService = {
         if (!exists) {
           try {
             const invite = await referralsService.resolveInvite(u.referralCode);
-            await referralsService.attach(String(u._id), u.referralCode, invite.referrerId, invite.programId);
+            await referralsService.attach(
+              String(u._id),
+              u.referralCode,
+              invite.referrerId,
+              invite.programId,
+            );
+            await referralsService.creditRefereeSignupBonus(String(u._id));
           } catch {
             // Ignore invalid/self referrals
           }
         }
       }
     } catch (backfillErr) {
-      console.warn("[referrals] Auto-backfill in reconcile caught:", backfillErr);
+      console.warn(
+        "[referrals] Auto-backfill in reconcile caught:",
+        backfillErr,
+      );
     }
 
     let after: Types.ObjectId | undefined;
@@ -790,13 +1156,17 @@ export const referralsService = {
 
     // Also reconcile rewarded referrals where either referee or referrer wallet ledger is missing
     try {
-      const rewardedBatch = await ReferralModel.find({ status: "rewarded" }).lean();
+      const rewardedBatch = await ReferralModel.find({
+        status: "rewarded",
+        audience: { $ne: "PARTNER" as const },
+      }).lean();
       for (const ref of rewardedBatch) {
-        const rewardPaise = ref.rewardPaise || configuredRewardPaise() || 5000;
-        const amountRupees = rewardPaise / 100;
+        const referrerRupees = (ref.rewardPaise ?? 0) / 100;
+        const refereeRupees =
+          (ref.refereeRewardPaise ?? ref.rewardPaise ?? 0) / 100;
 
         // 1. Backfill Referee wallet credit if missing
-        if (ref.refereeId) {
+        if (ref.refereeId && refereeRupees > 0) {
           const refereeUserId = String(ref.refereeId);
           const refereeLedgerExists = await WalletLedgerModel.exists({
             $or: [
@@ -808,14 +1178,14 @@ export const referralsService = {
           if (!refereeLedgerExists) {
             const refereeWallet = await WalletModel.findOneAndUpdate(
               { userId: refereeUserId },
-              { $inc: { balance: amountRupees } },
+              { $inc: { balance: refereeRupees } },
               { new: true, upsert: true, setDefaultsOnInsert: true },
             );
             await WalletLedgerModel.create({
               walletId: refereeWallet._id,
               userId: refereeUserId,
               type: "referral_reward",
-              amount: amountRupees,
+              amount: refereeRupees,
               balanceAfter: refereeWallet.balance,
               description: "Referral welcome bonus: first completed booking",
               referenceId: `referral:${ref._id}:referee`,
@@ -824,7 +1194,7 @@ export const referralsService = {
         }
 
         // 2. Backfill Referrer wallet credit if missing
-        if (ref.referrerId) {
+        if (ref.referrerId && referrerRupees > 0) {
           const referrerUserId = String(ref.referrerId);
           const referrerLedgerExists = await WalletLedgerModel.exists({
             $or: [
@@ -836,14 +1206,14 @@ export const referralsService = {
           if (!referrerLedgerExists) {
             const referrerWallet = await WalletModel.findOneAndUpdate(
               { userId: referrerUserId },
-              { $inc: { balance: amountRupees } },
+              { $inc: { balance: referrerRupees } },
               { new: true, upsert: true, setDefaultsOnInsert: true },
             );
             await WalletLedgerModel.create({
               walletId: referrerWallet._id,
               userId: referrerUserId,
               type: "referral_reward",
-              amount: amountRupees,
+              amount: referrerRupees,
               balanceAfter: referrerWallet.balance,
               description: "Referral reward: friend's first completed booking",
               referenceId: `referral:${ref._id}:referrer`,
@@ -852,11 +1222,25 @@ export const referralsService = {
         }
       }
     } catch (rewardedReconcileErr) {
-      console.warn("[referrals] Rewarded reconcile caught:", rewardedReconcileErr);
+      console.warn(
+        "[referrals] Rewarded reconcile caught:",
+        rewardedReconcileErr,
+      );
     }
   },
   async syncRefereeReward(refereeId: string) {
     try {
+      await ReferralModel.updateMany(
+        {
+          refereeId: new Types.ObjectId(refereeId),
+          refereeCreditedAt: { $ne: null },
+          status: { $ne: "rewarded" },
+          audience: { $ne: "PARTNER" as const },
+        },
+        {
+          $set: { status: "rewarded" },
+        },
+      );
       await referralsService.rewardForReferee(refereeId);
     } catch {
       // Non-fatal
@@ -866,6 +1250,7 @@ export const referralsService = {
       const rewardedReferral = await ReferralModel.findOne({
         refereeId: new Types.ObjectId(refereeId),
         status: "rewarded",
+        audience: { $ne: "PARTNER" as const },
       }).lean();
 
       if (!rewardedReferral) return;
@@ -874,14 +1259,19 @@ export const referralsService = {
       const existingLedger = await WalletLedgerModel.exists({
         $or: [
           { referenceId: `referral:${rewardedReferral._id}:referee` },
-          { referenceId: `referral:${rewardedReferral._id}`, userId: refereeUserId },
+          {
+            referenceId: `referral:${rewardedReferral._id}`,
+            userId: refereeUserId,
+          },
         ],
       });
 
       if (!existingLedger) {
-        const rewardPaise =
-          rewardedReferral.rewardPaise || configuredRewardPaise() || 5000;
-        const amountRupees = rewardPaise / 100;
+        const amountRupees =
+          (rewardedReferral.refereeRewardPaise ??
+            rewardedReferral.rewardPaise ??
+            0) / 100;
+        if (!(amountRupees > 0)) return;
         const refereeWallet = await WalletModel.findOneAndUpdate(
           { userId: refereeUserId },
           { $inc: { balance: amountRupees } },
@@ -905,30 +1295,50 @@ export const referralsService = {
    * Checks whether the customer is eligible for a referral reward.
    * If eligible and not yet credited to wallet, credits rewardAmount to user's wallet once inside a DB transaction.
    */
-  async getEligibility(userId: string, serviceId?: string, orderValue?: number) {
+  async getEligibility(
+    userId: string,
+    serviceId?: string,
+    orderValue?: number,
+  ) {
     if (!Types.ObjectId.isValid(userId)) {
-      return { eligible: false, rewardAmount: 0, referralId: null, alreadyCredited: false, alreadyUsed: false };
+      return {
+        eligible: false,
+        rewardAmount: 0,
+        referralId: null,
+        alreadyCredited: false,
+        alreadyUsed: false,
+      };
     }
 
     const referral = await ReferralModel.findOne({ refereeId: userId });
     if (!referral) {
-      return { eligible: false, rewardAmount: 0, referralId: null, alreadyCredited: false, alreadyUsed: false };
+      return {
+        eligible: false,
+        rewardAmount: 0,
+        referralId: null,
+        alreadyCredited: false,
+        alreadyUsed: false,
+      };
     }
 
     const alreadyUsed = Boolean(
-      referral.referralUsed ||
-      referral.usedAt ||
-      referral.discountBookingId
+      referral.referralUsed || referral.usedAt || referral.discountBookingId,
     );
 
     let isExpired = false;
     let program: ProgramLike | null = null;
     if (referral.programId) {
-      const row = await ReferralProgramModel.findById(referral.programId).lean();
+      const row = await ReferralProgramModel.findById(
+        referral.programId,
+      ).lean();
       if (row) {
         program = row as unknown as ProgramLike;
         const now = new Date();
-        if (!program.active || (program.endAt && program.endAt < now) || (program.startAt && program.startAt > now)) {
+        if (
+          !program.active ||
+          (program.endAt && program.endAt < now) ||
+          (program.startAt && program.startAt > now)
+        ) {
           isExpired = true;
         }
       }
@@ -937,8 +1347,14 @@ export const referralsService = {
     let rewardAmount = referral.rewardAmount || 0;
     if (!rewardAmount) {
       if (serviceId && orderValue) {
-        const offer = await referralsService.refereeDiscount(userId, serviceId, orderValue);
-        rewardAmount = offer?.discount ?? (program ? programDiscount(program, orderValue) : 160);
+        const offer = await referralsService.refereeDiscount(
+          userId,
+          serviceId,
+          orderValue,
+        );
+        rewardAmount =
+          offer?.discount ??
+          (program ? programDiscount(program, orderValue) : 160);
       } else if (program) {
         rewardAmount = program.value ?? 160;
       } else {
@@ -948,7 +1364,11 @@ export const referralsService = {
 
     let alreadyCredited = Boolean(
       referral.creditedAt ||
-      (await WalletLedgerModel.exists({ userId, referralId: referral._id, reason: "REFERRAL" }))
+      (await WalletLedgerModel.exists({
+        userId,
+        referralId: referral._id,
+        reason: "REFERRAL",
+      })),
     );
 
     const eligible = !alreadyUsed && !isExpired;
@@ -959,7 +1379,9 @@ export const referralsService = {
         try {
           await session.withTransaction(
             async () => {
-              const refInTx = await ReferralModel.findById(referral._id).session(session);
+              const refInTx = await ReferralModel.findById(
+                referral._id,
+              ).session(session);
               if (refInTx?.creditedAt) return;
 
               const ledgerExists = await WalletLedgerModel.exists({
@@ -972,7 +1394,7 @@ export const referralsService = {
               const wallet = await WalletModel.findOneAndUpdate(
                 { userId },
                 { $inc: { balance: rewardAmount } },
-                { upsert: true, new: true, session, setDefaultsOnInsert: true }
+                { upsert: true, new: true, session, setDefaultsOnInsert: true },
               );
 
               await WalletLedgerModel.create(
@@ -988,20 +1410,20 @@ export const referralsService = {
                     description: "Referral reward credited to wallet",
                   },
                 ],
-                { session }
+                { session },
               );
 
               await ReferralModel.updateOne(
                 { _id: referral._id },
                 { $set: { rewardAmount, creditedAt: new Date() } },
-                { session }
+                { session },
               );
             },
             {
               readPreference: "primary",
               readConcern: { level: "local" },
               writeConcern: { w: "majority" },
-            }
+            },
           );
           alreadyCredited = true;
         } finally {
@@ -1012,7 +1434,10 @@ export const referralsService = {
         if (code === 11000) {
           alreadyCredited = true;
         } else {
-          console.error("[referrals] Error crediting referral reward to wallet:", err);
+          console.error(
+            "[referrals] Error crediting referral reward to wallet:",
+            err,
+          );
         }
       }
     }
@@ -1029,60 +1454,95 @@ export const referralsService = {
     if (!Types.ObjectId.isValid(bookingId)) return;
     const booking = await BookingModel.findById(bookingId).lean();
     if (!booking) return;
-    const typedBooking = booking as { wallet_used?: number; walletUsed?: number; customerId: unknown; _id: unknown };
+    const typedBooking = booking as {
+      wallet_used?: number;
+      walletUsed?: number;
+      customerId: unknown;
+      _id: unknown;
+    };
     const walletUsed = typedBooking.wallet_used ?? typedBooking.walletUsed ?? 0;
-    if (walletUsed <= 0) return;
+    const hasUsedDiscountCredits = await DiscountCreditModel.exists({ bookingId: booking._id });
+    if (walletUsed <= 0 && !hasUsedDiscountCredits) return;
 
-    const alreadyRefunded = await WalletLedgerModel.exists({
+    const alreadyRefunded = walletUsed > 0 && await WalletLedgerModel.exists({
       bookingId: booking._id,
       reason: "REFUND",
     });
-    if (alreadyRefunded) return;
+    if (alreadyRefunded && !hasUsedDiscountCredits) return;
 
     try {
       const session = await mongoose.startSession();
       try {
         await session.withTransaction(
           async () => {
-            const checkAgain = await WalletLedgerModel.exists({
-              bookingId: booking._id,
-              reason: "REFUND",
-            }).session(session);
-            if (checkAgain) return;
+            if (walletUsed > 0) {
+              const checkAgain = await WalletLedgerModel.exists({
+                bookingId: booking._id,
+                reason: "REFUND",
+              }).session(session);
 
-            const wallet = await WalletModel.findOneAndUpdate(
-              { userId: booking.customerId },
-              { $inc: { balance: walletUsed } },
-              { new: true, upsert: true, session, setDefaultsOnInsert: true }
-            );
+              if (!checkAgain) {
+                const wallet = await WalletModel.findOneAndUpdate(
+                  { userId: booking.customerId },
+                  { $inc: { balance: walletUsed } },
+                  { new: true, upsert: true, session, setDefaultsOnInsert: true },
+                );
 
-            await WalletLedgerModel.create(
-              [
-                {
-                  walletId: wallet._id,
-                  userId: booking.customerId,
-                  bookingId: booking._id,
-                  type: "CREDIT",
-                  reason: "REFUND",
-                  amount: walletUsed,
-                  balanceAfter: wallet.balance,
-                  description: "HomeCareX Wallet refund for uncompleted booking",
-                },
-              ],
-              { session }
-            );
+                await WalletLedgerModel.create(
+                  [
+                    {
+                      walletId: wallet._id,
+                      userId: booking.customerId,
+                      bookingId: booking._id,
+                      type: "refund_credit",
+                      reason: "REFUND",
+                      amount: walletUsed,
+                      balanceAfter: wallet.balance,
+                      description:
+                        "HomeCareX Wallet refund for uncompleted booking",
+                    },
+                  ],
+                  { session },
+                );
+              }
+            }
 
             await ReferralModel.updateOne(
               { refereeId: booking.customerId, discountBookingId: booking._id },
-              { $set: { referralUsed: false, usedAt: null, discountBookingId: null, discountAmount: 0 } },
-              { session }
+              {
+                $set: {
+                  referralUsed: false,
+                  usedAt: null,
+                  discountBookingId: null,
+                  discountAmount: 0,
+                },
+              },
+              { session },
             );
+
+            // Restore any DiscountCredit used on this booking IF still valid:
+            const usedCredits = await DiscountCreditModel.find({ bookingId: booking._id }).session(session);
+            const now = new Date();
+            for (const credit of usedCredits) {
+              const stillValid = !credit.validUntil || new Date(credit.validUntil) >= now;
+              await DiscountCreditModel.updateOne(
+                { _id: credit._id },
+                {
+                  $set: {
+                    status: stillValid ? "Available" : "Expired",
+                    bookingId: null,
+                    usedAt: null,
+                  },
+                },
+                { session },
+              );
+            }
           },
           {
             readPreference: "primary",
             readConcern: { level: "local" },
             writeConcern: { w: "majority" },
-          }
+          },
         );
       } finally {
         await session.endSession();

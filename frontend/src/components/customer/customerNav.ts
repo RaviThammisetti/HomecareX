@@ -5,6 +5,7 @@ import {
   CreditCard,
   FileText,
   Gift,
+  Heart,
   Home,
   LayoutDashboard,
   LayoutGrid,
@@ -40,6 +41,7 @@ export const SIDEBAR_GROUPS: CustomerNavGroup[] = [
     heading: "Home",
     items: [
       { label: "Overview", to: customerPath(), icon: LayoutDashboard, end: true },
+      { label: "Favourites", to: customerPath("/favourites"), icon: Heart },
       { label: "Categories", to: customerPath("/categories"), icon: LayoutGrid },
       { label: "Services", to: customerPath("/services"), icon: Wrench },
     ],
@@ -125,6 +127,7 @@ export type ProfileTint = "indigo" | "orange" | "emerald" | "amber" | "sky" | "r
 
 /** Subtitle + icon colour for a Profile menu row, keyed by the nav label. Unknown labels get a neutral default. */
 export const PROFILE_ITEM_META: Record<string, { description: string; tint: ProfileTint }> = {
+  Favourites: { description: "Your saved services", tint: "violet" },
   "My Bookings": { description: "Upcoming, completed & cancelled", tint: "indigo" },
   "Active Booking": { description: "Track your partner live", tint: "orange" },
   Addresses: { description: "Where we should come", tint: "sky" },

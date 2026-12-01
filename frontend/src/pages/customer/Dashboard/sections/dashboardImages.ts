@@ -146,7 +146,14 @@ export const isBuiltInPhoto = (category: { slug: string; imageUrl?: string | nul
   const builtIn = categoryPhoto(category.slug);
   return !adminUrl || (!!builtIn && fileName(adminUrl) === fileName(builtIn.src));
 };
-export const servicePhoto = (slug: string): DashboardPhoto | undefined => SERVICE_PHOTOS[slug];
+export function servicePhoto(slug: string): DashboardPhoto | undefined {
+  if (SERVICE_PHOTOS[slug]) return SERVICE_PHOTOS[slug];
+  const normalized = slugify(slug);
+  if (SERVICE_PHOTOS[normalized]) return SERVICE_PHOTOS[normalized];
+  const matched = KEYWORD_PHOTOS.find(([re]) => re.test(normalized));
+  if (matched && SERVICE_PHOTOS[matched[1]]) return SERVICE_PHOTOS[matched[1]];
+  return undefined;
+}
 
 /** Square thumbnails need a different focal point than the wide service cards. */
 const THUMB_POSITIONS: Record<string, string> = {

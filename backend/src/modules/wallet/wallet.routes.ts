@@ -5,7 +5,7 @@ import {
   verifyTopupPayment,
   recordFailedTopup,
 } from "./wallet.topup";
-import { getWallet } from "./wallet.controller";
+import { getWallet, getWalletEligibility } from "./wallet.controller";
 import { authMiddleware } from "../../middleware/auth.middleware";
 import { roleMiddleware } from "../../middleware/role.middleware";
 import { validationMiddleware } from "../../middleware/validation.middleware";
@@ -23,6 +23,7 @@ walletRoutes.get(
   validationMiddleware({ query: walletQuerySchema }),
   asyncHandler(getWallet),
 );
+walletRoutes.get("/eligibility", asyncHandler(getWalletEligibility));
 walletRoutes.post("/topup/order", asyncHandler(createTopupOrder));
 walletRoutes.post("/topup/verify", asyncHandler(verifyTopupPayment));
 walletRoutes.post("/topup/fail", asyncHandler(recordFailedTopup));

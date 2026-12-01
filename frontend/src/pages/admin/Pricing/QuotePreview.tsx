@@ -2,13 +2,14 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { Loader2, RefreshCw, ServerCrash, Sparkles, Ticket, Timer } from 'lucide-react';
 import clsx from 'clsx';
 import { adminPricingApi, getPricingApiMode, type PricingApiError } from '@/services/adminPricingApi';
+import { fetchSettings } from '@/services/adminSettingsApi';
 import type { PricingFormValues, PricingRule, ServiceOption } from '@/types/adminPricing';
 import type { ServerPriceQuote } from '@/types/pricing';
 
 /** Same slots the booking flow offers (backend SERVICE_SLOTS). */
 const SLOTS = ['08:00-10:00', '10:00-12:00', '12:00-14:00', '14:00-16:00', '16:00-18:00', '18:00-20:00'];
 const CONVENIENCE_FEE = 29;
-const GST = 0.18;
+const DEFAULT_GST = 0.10;
 
 const toMin = (t: string) => Number(t.slice(0, 2)) * 60 + Number(t.slice(3));
 const rupees = (n: number) => `₹${n.toLocaleString('en-IN')}`;
@@ -46,6 +47,19 @@ export const QuotePreview: React.FC<Props> = ({ values, scope, services, saved }
   const [slot, setSlot] = useState(SLOTS[0]);
   const [qty, setQty] = useState('1');
   const [picked, setPicked] = useState<Set<number>>(new Set());
+  const [dynamicGstRate, setDynamicGstRate] = useState<number>(DEFAULT_GST);
+
+  useEffect(() => {
+    fetchSettings()
+      .then((sections) => {
+        const taxSection = sections.find((s) => s.id === 'tax');
+        const gstSetting = taxSection?.settings.find((s) => s.key === 'tax.gstPercent');
+        if (typeof gstSetting?.value === 'number' && Number.isFinite(gstSetting.value) && gstSetting.value >= 0) {
+          setDynamicGstRate(gstSetting.value / 100);
+        }
+      })
+      .catch(() => null);
+  }, []);
 
   // ---- server quote state ----
   const [date, setDate] = useState(tomorrow);
@@ -75,9 +89,10 @@ export const QuotePreview: React.FC<Props> = ({ values, scope, services, saved }
     const win = values.surgeWindows.find((w) => w.startTime && w.endTime && start >= toMin(w.startTime) && start < toMin(w.endTime));
     const surge = win ? Math.round((base + addOns) * ((Number(win.percent) || 0) / 100)) : 0;
     const subtotal = base + addOns + surge;
-    const gst = Math.round((subtotal + CONVENIENCE_FEE) * GST);
+    const gstRateToUse = quote?.gstRate ?? dynamicGstRate;
+    const gst = Math.round((subtotal + CONVENIENCE_FEE) * gstRateToUse);
     return { n, base, addOns, surge, surgeLabel: win?.label, subtotal, gst, total: subtotal + CONVENIENCE_FEE + gst };
-  }, [values, slot, qty, picked]);
+  }, [values, slot, qty, picked, dynamicGstRate, quote?.gstRate]);
 
   // ---- server quote ----
   const savedAddOns = saved?.addOns ?? [];

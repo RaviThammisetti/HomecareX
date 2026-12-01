@@ -15,6 +15,7 @@ const SUPPORT = customerPath("/support");
 
 /** First match wins, so more specific paths come before their parents. Paths are relative to /customer. */
 const PAGES: Array<[RegExp, CustomerPageMeta]> = [
+  [/^\/favourites$/, { title: "Favourites", parent: HOME }],
   [/^\/categories$/, { title: "Categories", parent: HOME }],
   [/^\/services$/, { title: "Services", parent: HOME }],
   [/^\/services\/[^/]+$/, { title: "Service details", parent: SERVICES }],

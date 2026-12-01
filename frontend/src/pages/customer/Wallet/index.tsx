@@ -1,4 +1,5 @@
 import { useState } from "react";
+import clsx from "clsx";
 import {
   Wallet as WalletIcon,
   ArrowUp,
@@ -9,6 +10,7 @@ import {
   CreditCard,
   ChevronRight,
   Info,
+  Tag,
 } from "lucide-react";
 import PageShell from "@/components/layout/PageShell";
 import { AddMoneyModal } from "@/components/customer/payments/AddMoneyModal";
@@ -217,6 +219,82 @@ export default function Wallet() {
             </div>
           </section>
         </div>
+
+        {/* Offer Discounts & Credits Section */}
+        {data.discountCredits && data.discountCredits.length > 0 && (
+          <section
+            aria-label="Offer discounts and credits"
+            className="rounded-2xl border border-indigo-100 bg-gradient-to-r from-indigo-50/50 via-purple-50/30 to-white p-4 shadow-xs sm:p-5"
+          >
+            <div className="mb-3 flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-indigo-600 text-white">
+                  <Tag className="h-4 w-4" />
+                </div>
+                <div>
+                  <h2 className="text-sm font-bold text-slate-900 sm:text-base">
+                    Offer Discounts &amp; Credits
+                  </h2>
+                  <p className="text-xs text-slate-500">
+                    Auto-applied on your eligible bookings at checkout
+                  </p>
+                </div>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              {data.discountCredits.map((credit) => {
+                const isAvailable = credit.status === "Available";
+                const isUsed = credit.status === "Used";
+                const dateText = credit.validUntil
+                  ? `till ${new Date(credit.validUntil).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" })}`
+                  : "always valid";
+
+                return (
+                  <div
+                    key={credit.id}
+                    className={clsx(
+                      "flex flex-col justify-between rounded-xl border p-3.5 transition-all",
+                      isAvailable
+                        ? "border-emerald-200 bg-emerald-50/40 shadow-xs"
+                        : isUsed
+                          ? "border-slate-200 bg-slate-50/60 opacity-80"
+                          : "border-amber-200 bg-amber-50/40 opacity-75"
+                    )}
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div>
+                        <div className="flex items-center gap-2">
+                          <span className="text-sm font-bold text-slate-900 sm:text-base">
+                            Offer discount {formatMoney(credit.amount)}
+                          </span>
+                        </div>
+                        <p className="mt-1 text-xs text-slate-600 leading-relaxed font-medium">
+                          {credit.appliesToText}
+                          {credit.minOrder > 0 ? `, min order ${formatMoney(credit.minOrder)}` : ""}
+                          {`, ${dateText}`}
+                        </p>
+                      </div>
+
+                      <span
+                        className={clsx(
+                          "inline-flex shrink-0 items-center rounded-full px-2.5 py-0.5 text-[11px] font-bold tracking-wide uppercase",
+                          isAvailable
+                            ? "bg-emerald-100 text-emerald-800 border border-emerald-300"
+                            : isUsed
+                              ? "bg-slate-200 text-slate-700 border border-slate-300"
+                              : "bg-amber-100 text-amber-800 border border-amber-300"
+                        )}
+                      >
+                        {credit.status}
+                      </span>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </section>
+        )}
 
         {/* Filter Pills */}
         <section aria-label="Transaction filters" className="w-full">

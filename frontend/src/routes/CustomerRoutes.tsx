@@ -13,6 +13,7 @@ const BookingDetails = lazy(
   () => import('../pages/customer/BookingDetails'),
 );
 const Categories = lazy(() => import('../pages/customer/Categories'));
+const Favourites = lazy(() => import('../pages/customer/Favourites'));
 const Notifications = lazy(() => import('../pages/customer/Notifications'));
 const Payments = lazy(() => import('../pages/customer/Payments'));
 const Profile = lazy(() => import('../pages/customer/Profile'));
@@ -62,6 +63,7 @@ export default function CustomerRoutes() {
           <Route path="/bookings/:id/track" element={<Tracking />} />
 
           <Route path="/book/:serviceSlug" element={<BookServiceShell />} />
+          <Route path="/favourites" element={<Favourites />} />
           <Route path="/categories" element={<Categories />} />
           <Route path="/notifications" element={<Notifications />} />
           <Route path="/payments" element={<Payments />} />

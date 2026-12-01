@@ -893,7 +893,7 @@ function DetailsBody({
         /* Desktop View (hidden md:block) */
         <div className="hidden md:block md:-mt-2">
           {/* Main Page Header */}
-          <div className="mb-6 flex flex-col gap-1.5 sm:flex-row sm:items-baseline sm:justify-between">
+          <div className="mb-6 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
             <div>
               <div className="flex flex-wrap items-center gap-3">
                 <h1 className="text-2xl font-bold tracking-tight text-ink sm:text-3xl">
@@ -942,6 +942,36 @@ function DetailsBody({
                 )}
               </div>
             </div>
+
+            {/* Desktop Action Buttons: Reschedule & Cancel Booking on far right */}
+            {(canReschedule || canCancel) && (
+              <div className="flex items-center gap-3 shrink-0">
+                {canReschedule && (
+                  <button
+                    type="button"
+                    onClick={() => setDialog("reschedule")}
+                    className={clsx(
+                      "inline-flex min-h-[40px] items-center justify-center rounded-xl bg-[#4338ca] px-4 py-2 text-sm font-semibold text-white shadow-xs transition hover:bg-[#3730a3]",
+                      FOCUS_RING,
+                    )}
+                  >
+                    Reschedule
+                  </button>
+                )}
+                {canCancel && (
+                  <button
+                    type="button"
+                    onClick={() => setDialog("cancel")}
+                    className={clsx(
+                      "inline-flex min-h-[40px] items-center justify-center rounded-xl border border-red-500 bg-white px-4 py-2 text-sm font-semibold text-red-600 shadow-xs transition hover:bg-red-50 hover:border-red-600",
+                      FOCUS_RING,
+                    )}
+                  >
+                    Cancel Booking
+                  </button>
+                )}
+              </div>
+            )}
           </div>
 
           {refetchFailed && (

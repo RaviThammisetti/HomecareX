@@ -27,6 +27,8 @@ import {
   type BookingListItem,
 } from "./bookingModel";
 import { useBookingsUrlState } from "./useBookingsUrlState";
+import CancelDialog from "../BookingDetails/components/CancelDialog";
+import RescheduleDialog from "../BookingDetails/components/RescheduleDialog";
 
 const PANEL_ID = "bookings-panel";
 
@@ -54,6 +56,8 @@ export default function MyBookingsPage() {
 
   // Filter panel: closed by default, open if a shared link already carries filters.
   const [filtersOpen, setFiltersOpen] = useState(hasFilters);
+  const [selectedBookingForCancel, setSelectedBookingForCancel] = useState<BookingListItem | null>(null);
+  const [selectedBookingForReschedule, setSelectedBookingForReschedule] = useState<BookingListItem | null>(null);
   // Count only what the user actually changed, so the badge on the icon is honest.
   const activeFilterCount =
     [state.status, state.date, state.service].filter(Boolean).length +
@@ -251,6 +255,8 @@ export default function MyBookingsPage() {
               index={i}
               note={state.tab === "cancelled" ? cancelNote(b, now) : undefined}
               footer={renderFooter(b)}
+              onCancel={(item) => setSelectedBookingForCancel(item)}
+              onReschedule={(item) => setSelectedBookingForReschedule(item)}
             />
           ))}
         </ul>
@@ -400,6 +406,31 @@ export default function MyBookingsPage() {
             )}
           </div>
         </div>
+      )}
+      {selectedBookingForCancel && (
+        <CancelDialog
+          bookingId={getBookingId(selectedBookingForCancel)}
+          onClose={() => {
+            setSelectedBookingForCancel(null);
+            void refetch();
+          }}
+        />
+      )}
+      {selectedBookingForReschedule && (
+        <RescheduleDialog
+          bookingId={getBookingId(selectedBookingForReschedule)}
+          serviceId={
+            typeof selectedBookingForReschedule.serviceId === "object" && selectedBookingForReschedule.serviceId !== null
+              ? String((selectedBookingForReschedule.serviceId as { _id?: string })._id || "")
+              : String(selectedBookingForReschedule.serviceId || "")
+          }
+          date={selectedBookingForReschedule.date}
+          slot={selectedBookingForReschedule.slot}
+          onClose={() => {
+            setSelectedBookingForReschedule(null);
+            void refetch();
+          }}
+        />
       )}
     </div>
   );

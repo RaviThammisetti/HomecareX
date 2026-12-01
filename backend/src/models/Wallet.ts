@@ -5,11 +5,13 @@ export type LedgerType =
   | 'debit'
   | 'refund_credit'
   | 'referral_reward'
+  | 'reward'
   | 'failed'
   | 'CREDIT'
   | 'DEBIT'
   | 'REFUND'
   | 'REFERRAL_REWARD'
+  | 'REWARD'
   | 'FAILED';
 
 export interface IWalletLedger extends Document {
@@ -53,11 +55,13 @@ const WalletLedgerSchema = new Schema<IWalletLedger>(
         'debit',
         'refund_credit',
         'referral_reward',
+        'reward',
         'failed',
         'CREDIT',
         'DEBIT',
         'REFUND',
         'REFERRAL_REWARD',
+        'REWARD',
         'FAILED',
       ],
       required: true,

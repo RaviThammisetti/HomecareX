@@ -18,7 +18,6 @@ import { isBookingId } from "./bookingId";
 import { distanceKm, mapsDirectionsUrl } from "./geo";
 import { fetchNavigationJob } from "./navigation.api";
 import { useLocalPosition } from "./useLocalPosition";
-import JobStepPanel from "./components/JobStepPanel";
 import "./navigation.css";
 import "./navigationApp.css";
 
@@ -76,7 +75,6 @@ const CALL_STATUSES = new Set([
   "arrived",
   "in_progress",
 ]);
-const ARRIVAL_RADIUS_M = 150;
 
 /* ============ TESTING ONLY ============
  * true  = pretend the partner is standing at the customer's location (map pin + Arrived check).
@@ -507,7 +505,12 @@ function NavigationContent({ id }: { id: string }) {
                 <X size={20} aria-hidden="true" />
               </button>
             </div>
-          )}
+            <div className="nv-sheet-body">
+              <ChatPanel bookingId={id} viewerRole="partner" />
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

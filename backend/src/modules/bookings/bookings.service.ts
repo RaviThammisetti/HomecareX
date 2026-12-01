@@ -53,6 +53,7 @@ import { PAYMENT_MAX_ATTEMPTS } from "../payments/payments.constants";
 import { ServiceModel } from "../../models/Service";
 import {
   calculatePricing,
+  getEffectiveGstRate,
   toQuoteCouponCode,
 } from "../pricing/pricing.service";
 import { couponsService } from "../coupons/coupons.service";
@@ -494,59 +495,66 @@ export const BookingService = {
       ...addOnLines,
     ];
 
-    // Referred customer's first booking: discount if applicable.
+    // Referred customer's first booking / discount credits
     let referral: { programId: string; discount: number } | null = null;
+    let totalOfferDiscount = 0;
     let walletUsed = 0;
+    let eligibleCredits: any[] = [];
     const orderValue = lines.reduce((sum, l) => sum + l.amount, 0);
 
-    const offer = await referralsService.refereeDiscount(
-      customerId,
-      input.serviceId,
-      orderValue,
-    ).catch(() => null);
-    if (offer) {
-      const discount = Math.max(
-        0,
-        Math.min(offer.discount, orderValue - (coupon?.discount ?? 0)),
-      );
-      if (discount > 0) referral = { programId: offer.programId, discount };
+    if (input.useWallet || input.useReferralWallet) {
+      const { walletService } = await import("../wallet/wallet.service");
+      const eligibility = await walletService.getBookingEligibility(customerId, input.serviceId, orderValue);
+      eligibleCredits = eligibility.discountCredits.filter((c: any) => c.eligible);
+      totalOfferDiscount = Math.min(Math.max(0, orderValue - (coupon?.discount ?? 0)), eligibility.totalOfferDiscount);
+      if (totalOfferDiscount < 0) totalOfferDiscount = 0;
+      if (eligibleCredits.length > 0) {
+        referral = {
+          programId: eligibleCredits[0].programId,
+          discount: totalOfferDiscount,
+        };
+      }
     }
 
-    // Use the same calculation as POST /pricing/quote.
+    const gstRate = await getEffectiveGstRate();
+    // 1. Subtotal, minus offer discount (this reduces the amount GST is calculated on)
+    // 2. Plus convenience fee and GST on the discounted amount
     const pricing = calculatePricing({
       lines,
       slot: input.slot,
-      discount: (coupon?.discount ?? 0) + (referral?.discount ?? 0),
+      discount: (coupon?.discount ?? 0) + totalOfferDiscount,
+      gstRate,
     });
 
-    const originalTotal = pricing.total;
+    const totalBeforeBonus = pricing.total;
 
-    // HomeCareX Wallet deduction
+    // 3. Minus wallet bonus, which acts as a payment and does not change GST
     if (input.useWallet || input.useReferralWallet) {
       const { WalletModel } = await import("../../models/Wallet");
       const wallet = await WalletModel.findOne({ userId: customerId });
       const balance = Math.max(0, wallet?.balance ?? 0);
-      if (balance <= 0) {
+
+      if (balance <= 0 && totalOfferDiscount <= 0) {
         throw new AppError(
           400,
           "INSUFFICIENT_WALLET_BALANCE",
           "Insufficient wallet balance to apply to booking",
         );
       }
-      walletUsed = Math.min(balance, originalTotal);
+      walletUsed = Math.min(balance, totalBeforeBonus);
     }
 
-    const payable = Math.max(0, originalTotal - walletUsed);
+    const payable = Math.max(0, totalBeforeBonus - walletUsed);
 
     const priceSnapshot: PriceSnapshot = {
       currency: "INR",
       lines,
       ...pricing,
       ...(coupon ? { couponCode: coupon.code } : {}),
-      ...(referral
+      ...(totalOfferDiscount > 0
         ? {
-            referralDiscount: referral.discount,
-            referralProgramId: referral.programId,
+            referralDiscount: totalOfferDiscount,
+            referralProgramId: referral?.programId,
           }
         : {}),
       wallet_used: walletUsed,
@@ -689,47 +697,66 @@ export const BookingService = {
               : undefined,
           } as never);
 
-          if (walletUsed > 0) {
+          if (walletUsed > 0 || eligibleCredits.length > 0) {
             const session = await mongoose.startSession();
             try {
               await session.withTransaction(
                 async () => {
-                  const { WalletModel, WalletLedgerModel } = await import("../../models/Wallet");
-                  const wallet = await WalletModel.findOne({ userId: customerId }).session(session);
-                  if (!wallet || wallet.balance < walletUsed) {
-                    throw new AppError(400, "INSUFFICIENT_WALLET_BALANCE", "Insufficient wallet balance");
+                  const bookingCode = String((createdBooking as any).code || String((createdBooking as any)._id).slice(-6).toUpperCase());
+                  if (walletUsed > 0) {
+                    const { WalletModel, WalletLedgerModel } = await import("../../models/Wallet");
+                    const wallet = await WalletModel.findOne({ userId: customerId }).session(session);
+                    if (!wallet || wallet.balance < walletUsed) {
+                      throw new AppError(400, "INSUFFICIENT_WALLET_BALANCE", "Insufficient wallet balance");
+                    }
+                    wallet.balance -= walletUsed;
+                    await wallet.save({ session });
+
+                    await WalletLedgerModel.create(
+                      [
+                        {
+                          walletId: wallet._id,
+                          userId: customerId,
+                          bookingId: (createdBooking as { _id?: unknown })._id,
+                          type: "debit",
+                          reason: "BOOKING_PAYMENT",
+                          amount: walletUsed,
+                          balanceAfter: wallet.balance,
+                          description: `Used on booking #${bookingCode}`,
+                        },
+                      ],
+                      { session }
+                    );
                   }
-                  wallet.balance -= walletUsed;
-                  await wallet.save({ session });
 
-                  await WalletLedgerModel.create(
-                    [
+                  if (eligibleCredits.length > 0) {
+                    const { DiscountCreditModel } = await import("../../models/DiscountCredit");
+                    const creditIds = eligibleCredits.map((c: any) => c.id);
+                    await DiscountCreditModel.updateMany(
+                      { _id: { $in: creditIds } },
                       {
-                        walletId: wallet._id,
-                        userId: customerId,
-                        bookingId: (createdBooking as { _id?: unknown })._id,
-                        type: "DEBIT",
-                        reason: "BOOKING_PAYMENT",
-                        amount: walletUsed,
-                        balanceAfter: wallet.balance,
-                        description: `HomeCareX Wallet deduction for booking ${service.name}`,
+                        $set: {
+                          status: "Used",
+                          bookingId: (createdBooking as { _id?: unknown })._id,
+                          usedAt: now,
+                        },
                       },
-                    ],
-                    { session }
-                  );
+                      { session }
+                    );
 
-                  await ReferralModel.updateOne(
-                    { refereeId: customerId },
-                    {
-                      $set: {
-                        referralUsed: true,
-                        usedAt: now,
-                        discountBookingId: (createdBooking as { _id?: unknown })._id,
-                        discountAmount: walletUsed,
+                    await ReferralModel.updateOne(
+                      { refereeId: customerId },
+                      {
+                        $set: {
+                          referralUsed: true,
+                          usedAt: now,
+                          discountBookingId: (createdBooking as { _id?: unknown })._id,
+                          discountAmount: totalOfferDiscount,
+                        },
                       },
-                    },
-                    { session }
-                  );
+                      { session }
+                    );
+                  }
                 },
                 {
                   readPreference: "primary",
